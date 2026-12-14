@@ -3,19 +3,27 @@ Vagrant.configure("2") do |config|
   config.vm.box_version = ENV.fetch("BENCH_BOX_VERSION")
   config.vm.synced_folder ".", "/vagrant", disabled: true
   config.vm.box_check_update = false
+  config.vm.boot_timeout = 600
   config.ssh.insert_key = false
 
-  {"loadgen" => ["172.30.0.3", 2048], "target" => ["172.30.0.2", 4096]}.each do |name, settings|
-    address, memory = settings
+  config.vm.usable_port_range = 17224..17323
+  {"loadgen" => ["172.30.0.3", 2048, 17222], "target" => ["172.30.0.2", 4096, 17223]}.each do |name, settings|
+    address, memory, ssh_port = settings
     config.vm.define name do |guest|
       guest.vm.hostname = name
+      guest.vm.network "forwarded_port", id: "ssh", guest: 22, host: ssh_port,
+                       host_ip: "127.0.0.1", auto_correct: true
       guest.vm.network "private_network", ip: address, netmask: "255.255.224.0",
                        virtualbox__intnet: "odbench-#{ENV.fetch("BENCH_RUN_ID")}"
       guest.vm.provider "virtualbox" do |provider|
-        provider.cpus = 2
+        provider.cpus = Integer(ENV.fetch("BENCH_VM_CPUS", "2"))
         provider.memory = memory
+        provider.gui = ENV["BENCH_VM_GUI"] == "1"
       end
-      guest.vm.provision "shell", path: "provision.sh"
+      configure_bpf_lsm = name == "target" && config.vm.box == "bento/ubuntu-24.04"
+      guest.vm.provision "shell", path: "provision.sh",
+                         args: [configure_bpf_lsm ? "enable-bpf-lsm" : "standard"],
+                         reboot: configure_bpf_lsm
     end
   end
 end

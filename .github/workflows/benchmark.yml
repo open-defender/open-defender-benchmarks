@@ -6,7 +6,7 @@ on:
       suite:
         description: Benchmark suite
         type: choice
-        options: [smoke, ip-1000, reference]
+        options: [smoke, ip-1000, quick, reference]
         default: smoke
   schedule:
     - cron: '0 3 * * 1'
@@ -40,8 +40,9 @@ jobs:
           args=(--agent "$BENCH_AGENT" --agent-sha256 "$BENCH_AGENT_SHA" --box-version "$BENCH_BOX_PIN")
           if [[ -n "$BENCH_BOX_NAME" ]]; then args+=(--box "$BENCH_BOX_NAME"); fi
           if [[ -z "$BENCH_SUITE" ]]; then
+            go run ./cmd/bench run --suite smoke "${args[@]}"
             go run ./cmd/bench run --suite ip-1000 "${args[@]}"
-            go run ./cmd/bench run --suite reference "${args[@]}"
+            go run ./cmd/bench run --suite quick "${args[@]}"
           else
             go run ./cmd/bench run --suite "$BENCH_SUITE" "${args[@]}"
           fi

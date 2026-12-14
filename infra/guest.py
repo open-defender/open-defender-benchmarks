@@ -45,6 +45,7 @@ def sources(count):
 
 def setup(role, count):
     device = iface(GENERATOR if role == "loadgen" else TARGET)
+    command("swapoff", "-a")
     if not pathlib.Path("/sys/fs/cgroup/cgroup.controllers").exists():
         raise RuntimeError("cgroup v2 is required")
     if role == "loadgen":

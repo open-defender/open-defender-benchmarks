@@ -21,6 +21,7 @@ type workload struct {
 
 type suite struct {
 	Configurations, Loads []string
+	ConfigurationsByLoad  map[string][]string `json:"configurations_by_load"`
 	Repetitions           int
 	Measure               int  `json:"measure_seconds"`
 	CheckPopulation       bool `json:"check_population_during_measurement"`
@@ -94,6 +95,11 @@ func (m matrix) plan(name string) ([]trial, error) {
 	if !ok || s.Repetitions < 1 || len(s.Loads) == 0 || len(s.Configurations) == 0 {
 		return nil, fmt.Errorf("invalid suite %q", name)
 	}
+	for load, configurations := range s.ConfigurationsByLoad {
+		if !slices.Contains(s.Loads, load) || len(configurations) == 0 {
+			return nil, fmt.Errorf("invalid configuration override for load %q", load)
+		}
+	}
 	seconds := s.Measure
 	if seconds == 0 {
 		seconds = m.Timing["measure"]
@@ -126,7 +132,11 @@ func (m matrix) plan(name string) ([]trial, error) {
 			}
 			var block []trial
 			seed := rng.Int63()
-			for _, id := range s.Configurations {
+			configurations := s.Configurations
+			if override, ok := s.ConfigurationsByLoad[load]; ok {
+				configurations = override
+			}
+			for _, id := range configurations {
 				monitors, err := m.monitors(id, nil)
 				if err != nil {
 					return nil, err

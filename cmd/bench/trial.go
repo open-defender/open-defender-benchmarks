@@ -92,7 +92,7 @@ func (e environment) runTrial(ctx context.Context, m matrix, t trial, path strin
 	}
 	for _, vm := range []string{"target", "loadgen"} {
 		start := time.Now()
-		out, err := e.command(ctx, "ssh", vm, "-c", "date +%s.%N").Output()
+		out, err := e.ssh(ctx, vm, "date +%s.%N").Output()
 		if err != nil {
 			return status{}, err
 		}

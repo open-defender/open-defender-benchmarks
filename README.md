@@ -8,7 +8,7 @@ The benchmark runner and offline report are available for a pilot. The live two-
 
 ## Run a pilot
 
-Install Go 1.24 or newer, Vagrant and VirtualBox. Put `vagrant` and `VBoxManage` on PATH and enable hardware virtualization. Use a versioned Linux amd64 Vagrant box with cgroup v2, BTF and active BPF LSM. Prepare a Linux amd64 Open Defender binary from the revision in the matrix and record its SHA-256.
+Install Go 1.24 or newer, Vagrant and VirtualBox. Put `vagrant` and `VBoxManage` on PATH and enable hardware virtualization. Use a versioned Linux amd64 Vagrant box with cgroup v2 and BTF. Prepare a Linux amd64 Open Defender binary from the revision in the matrix and record its SHA-256.
 
 ```text
 go run ./cmd/bench doctor
@@ -16,9 +16,21 @@ go run ./cmd/bench plan --suite smoke
 go run ./cmd/bench run --suite smoke --agent PATH_TO_BINARY --agent-sha256 HEX_DIGEST --box-version VERSION
 ```
 
-The default box name is `bento/ubuntu-24.04`. Pass `--box NAME` to select a validated alternative if the default image lacks BPF LSM. Run from the repository root. Results go to `results/<run-id>/`. Open `report.html` or use `summary.csv` for analysis. Use `go run ./cmd/bench resume --run-id ID` to continue an interrupted run and `go run ./cmd/bench report --input results/ID` to rebuild its report.
+The default box name is `bento/ubuntu-24.04`. Its target VM provisioning enables BPF LSM in the guest kernel if needed and reboots the guest. If you select another box with `--box NAME`, use one with BPF LSM already active. Run from the repository root. Results go to `results/<run-id>/`. Open `report.html` or use `summary.csv` for analysis. Use `go run ./cmd/bench resume --run-id ID` to continue an interrupted run and `go run ./cmd/bench report --input results/ID` to rebuild its report.
 
-After the smoke suite passes, run `ip-1000` to verify the source population across 15 minutes per trial. Use `reference` for the full matrix.
+The usual sequence is `smoke`, `ip-1000`, then `quick`. It budgets 4 h 47 min 30 s for 44 trials, plus VM and artifact operations. Run `reference` explicitly for the full matrix.
+
+The [launch scripts](scripts/) calculate the agent checksum and run the selected suites in order. With no suite specified, they use the usual sequence. Run a single suite from the repository root with one of these commands.
+
+| Shell | Example |
+|---|---|
+| Bash on Linux | `bash scripts/run-benchmarks.sh /path/to/open-defender_amd64 smoke` |
+| PowerShell on Windows | `.\scripts\run-benchmarks.ps1 -AgentPath 'C:\Downloads\open-defender_amd64' -Suites smoke` |
+| Command Prompt on Windows | `scripts\run-benchmarks.bat -AgentPath "C:\Downloads\open-defender_amd64" -Suites smoke` |
+
+Omit the agent path to enter it when prompted. Select multiple suites as separate arguments in Bash or use `-Suites "smoke,quick"` on Windows. The Windows scripts default to one vCPU per VM and accept `-VmCpus 2` to change it. All scripts default to Bento version `202510.26.0`.
+
+On a Windows host where Ubuntu stalls during boot under VirtualBox, try setting `$env:BENCH_VM_CPUS = '1'` in PowerShell before starting a new suite. Both VMs then use one vCPU. The runner records that setting in the manifest and reuses it on resume. Compare results only across runs with the same vCPU count.
 
 The GitHub workflow uses a dedicated Linux runner with the `open-defender-bench` label. Set `BENCH_AGENT_PATH`, `BENCH_AGENT_SHA256` and `BENCH_BOX_VERSION` in repository variables. Set `BENCH_BOX` for a custom image. Enable the workflow with `BENCH_RUNNER_ENABLED=true` after the runner passes the local pilot. The workflow uploads the HTML, CSV and SVG reports.
 

@@ -46,6 +46,7 @@ Give each suite a uniquely named [VirtualBox internal network](https://developer
 | `bench plan --suite reference` | Validate the matrix and estimate run order, count, duration and disk space without starting VMs. |
 | `bench run --suite smoke` | Create both VMs, check readiness, complete five functional runs, generate the report and remove the suite VMs. |
 | `bench run --suite ip-1000` | Run one control and two runs each for `network` and `all`. Measure for 15 minutes per run and verify distinct addresses at `target` ingress. |
+| `bench run --suite quick` | Run all profiles at `medium`. At the other levels, compare the full group with the control. |
 | `bench run --suite reference` | Run both modes across five load levels with five repetitions. |
 | `bench resume --run-id ID` | Verify versions and hashes, restore the environment and rerun interrupted blocks while retaining earlier attempts. |
 | `bench report --input results/ID` | Rebuild tables and charts offline from the archive without VMs. |
@@ -74,7 +75,7 @@ English is the default for documentation and reports. Support Russian and Simpli
 ## Continuous integration
 
 - On each pull request, validate profile schemas, acyclic group expansion, deterministic scheduling, calculations on fixtures, report generation, documentation formatting and links.
-- Run `smoke` on a dedicated virtualization host after trusted branch changes. Schedule `ip-1000` followed by `reference` weekly and on demand for releases. Serialize suites per host. Base timeouts on the pilot with room for VM restoration.
+- Schedule `smoke`, `ip-1000` and `quick` weekly on the dedicated virtualization host. Dispatch `reference` explicitly for release comparisons. Serialize suites per host. Base timeouts on the pilot with room for VM restoration.
 - Keep external PR code off privileged runners. Before publication, allow only approved archive files and exclude keys, management addresses and secrets. Publish the methodology version with results.
 - Compare releases on the same host and profile. Until repeated suites establish variability, report changes and spread without an arbitrary regression threshold.
 

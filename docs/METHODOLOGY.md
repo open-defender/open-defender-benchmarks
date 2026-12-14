@@ -82,7 +82,10 @@ The [command controller](https://github.com/open-defender/open-defender/blob/622
 |---|---:|---:|---:|
 | `smoke` | 5 | 30 s | 22 min 30 s |
 | `ip-1000` | 5 | 15 min | 1 h 35 min |
+| `quick` | 34 | 60 s | 2 h 50 min |
 | `reference` | 22 × 5 × 5 = 550 | 180 s | 64 h 10 min |
+
+`quick` measures each variant once. At `medium`, it covers all profiles. At the other four load levels, it compares `off`, `all/logger` and `all/blocker`.
 
 Allow extra time for provisioning, restoration and export. The `ip-1000` suite runs `off`, `network/logger`, `network/blocker`, `all/logger` and `all/blocker` at `medium`. Each run takes 19 minutes across all phases. Single-repetition suites validate the environment and cannot establish regressions.
 

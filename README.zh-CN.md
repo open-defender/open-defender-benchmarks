@@ -8,7 +8,7 @@
 
 ## 开始试运行
 
-安装 Go 1.24 或更新版本、Vagrant 和 VirtualBox。将 `vagrant` 和 `VBoxManage` 加入 PATH，并启用硬件虚拟化。使用固定版本的 Linux amd64 Vagrant 镜像，确保支持 cgroup v2、BTF 并启用 BPF LSM。根据矩阵指定的代码版本准备 Linux amd64 Open Defender 可执行文件并计算其 SHA-256。
+安装 Go 1.24 或更新版本、Vagrant 和 VirtualBox。将 `vagrant` 和 `VBoxManage` 加入 PATH，并启用硬件虚拟化。使用支持 cgroup v2 和 BTF 且版本固定的 Linux amd64 Vagrant 镜像。根据矩阵指定的代码版本准备 Linux amd64 Open Defender 可执行文件并计算其 SHA-256。
 
 ```text
 go run ./cmd/bench doctor
@@ -16,9 +16,21 @@ go run ./cmd/bench plan --suite smoke
 go run ./cmd/bench run --suite smoke --agent PATH_TO_BINARY --agent-sha256 HEX_DIGEST --box-version VERSION
 ```
 
-默认镜像名为 `bento/ubuntu-24.04`。若默认镜像未启用 BPF LSM，可通过 `--box NAME` 选择经过验证的其他镜像。请从仓库根目录运行命令。结果保存在 `results/<run-id>/`。打开 `report.html` 查看报告，或使用 `summary.csv` 分析。使用 `go run ./cmd/bench resume --run-id ID` 恢复中断的套件，使用 `go run ./cmd/bench report --input results/ID` 重建报告。
+默认镜像名为 `bento/ubuntu-24.04`。配置目标虚拟机时，脚本按需在客户机内核中启用 BPF LSM 并重启客户机。如果通过 `--box NAME` 选择其他镜像，请使用已启用 BPF LSM 的镜像。请从仓库根目录运行命令。结果保存在 `results/<run-id>/`。打开 `report.html` 查看报告，或使用 `summary.csv` 分析。使用 `go run ./cmd/bench resume --run-id ID` 恢复中断的套件，使用 `go run ./cmd/bench report --input results/ID` 重建报告。
 
-`smoke` 通过后，运行 `ip-1000`，在每次 15 分钟的测量中验证来源数量。完整矩阵使用 `reference`。
+常规顺序为 `smoke`、`ip-1000` 和 `quick`。44 次运行的各阶段共需 4 小时 47 分 30 秒，另计虚拟机和构件操作。需要完整矩阵时，请显式运行 `reference`。
+
+[启动脚本](scripts/)会计算代理文件的校验和，并依次运行选定的套件。未指定套件时，按常规顺序运行。从仓库根目录执行以下任一命令即可运行单个套件。
+
+| 环境 | 示例 |
+|---|---|
+| Linux Bash | `bash scripts/run-benchmarks.sh /path/to/open-defender_amd64 smoke` |
+| Windows PowerShell | `.\scripts\run-benchmarks.ps1 -AgentPath 'C:\Downloads\open-defender_amd64' -Suites smoke` |
+| Windows 命令提示符 | `scripts\run-benchmarks.bat -AgentPath "C:\Downloads\open-defender_amd64" -Suites smoke` |
+
+省略代理路径时，脚本会提示输入。Bash 中可用多个独立参数指定套件。Windows 中可用 `-Suites "smoke,quick"`。Windows 脚本默认给每台虚拟机分配一个 vCPU，可用 `-VmCpus 2` 调整。所有脚本默认使用 Bento 镜像版本 `202510.26.0`。
+
+如果 Ubuntu 在 Windows 宿主机上的 VirtualBox 中启动停滞，请在开始新套件前在 PowerShell 中设置 `$env:BENCH_VM_CPUS = '1'`。两台虚拟机将各使用一个 vCPU。运行器将此设置写入清单，并在恢复套件时继续使用。请比较使用相同 vCPU 数量的运行结果。
 
 GitHub 工作流使用标签为 `open-defender-bench` 的专用 Linux 运行器。在仓库变量中设置 `BENCH_AGENT_PATH`、`BENCH_AGENT_SHA256` 和 `BENCH_BOX_VERSION`。使用自定义镜像时设置 `BENCH_BOX`。试运行通过后，将 `BENCH_RUNNER_ENABLED` 设为 `true` 启用工作流。GitHub 会将 HTML、CSV 和 SVG 报告保存为构件。
 

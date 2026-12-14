@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,7 @@ type manifest struct {
 	Started                                               time.Time
 	HostOS, HostArch                                      string
 	LogicalCPUs                                           int
+	VMCPUs                                                int
 	Trials                                                []trial
 }
 
@@ -94,6 +96,14 @@ func verifyAgent(path, digest string) error {
 }
 
 func prepare(ctx context.Context, profile, suite, agent, digest, box, version string) error {
+	vmCPUs := 2
+	if configured := os.Getenv("BENCH_VM_CPUS"); configured != "" {
+		var err error
+		vmCPUs, err = strconv.Atoi(configured)
+		if err != nil || vmCPUs < 1 || vmCPUs > 2 {
+			return fmt.Errorf("BENCH_VM_CPUS must be 1 or 2")
+		}
+	}
 	if version == "" {
 		return fmt.Errorf("--box-version is required")
 	}
@@ -127,7 +137,11 @@ func prepare(ctx context.Context, profile, suite, agent, digest, box, version st
 			return err
 		}
 	}
-	metadata := manifest{suite, box, version, digest, m.Revision, m.Methodology, start, runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), plan}
+	metadata := manifest{
+		Suite: suite, Box: box, BoxVersion: version, SHA256: digest, Revision: m.Revision,
+		Methodology: m.Methodology, Started: start, HostOS: runtime.GOOS, HostArch: runtime.GOARCH,
+		LogicalCPUs: runtime.NumCPU(), VMCPUs: vmCPUs, Trials: plan,
+	}
 	if err = writeJSON(filepath.Join(dir, "manifest.json"), metadata); err != nil {
 		return err
 	}
@@ -139,6 +153,11 @@ func (e environment) command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "vagrant", args...)
 	cmd.Dir = filepath.Join(e.dir, "infra")
 	cmd.Env = append(os.Environ(), "BENCH_BOX="+e.manifest.Box, "BENCH_BOX_VERSION="+e.manifest.BoxVersion, "BENCH_RUN_ID="+filepath.Base(e.dir), "VAGRANT_NO_COLOR=1")
+	vmCPUs := e.manifest.VMCPUs
+	if vmCPUs == 0 {
+		vmCPUs = 2 // Older archives used two vCPUs.
+	}
+	cmd.Env = append(cmd.Env, "BENCH_VM_CPUS="+strconv.Itoa(vmCPUs))
 	return cmd
 }
 
@@ -152,8 +171,24 @@ func (e environment) vagrant(ctx context.Context, args ...string) error {
 	return nil
 }
 
+func (e environment) ssh(ctx context.Context, vm, command string) *exec.Cmd {
+	cmd := e.command(ctx, "ssh", vm, "--no-tty", "-c", command, "--", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15")
+	if runtime.GOOS == "windows" {
+		// Match the SSH client shipped with Vagrant. Windows OpenSSH can
+		// reject the base box key even when Vagrant's upload succeeds.
+		cmd.Env = append(cmd.Env, "VAGRANT_PREFER_SYSTEM_BIN=0")
+	}
+	return cmd
+}
+
 func (e environment) remote(ctx context.Context, vm, command string) error {
-	return e.vagrant(ctx, "ssh", vm, "-c", command)
+	cmd := e.ssh(ctx, vm, command)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("vagrant ssh %s: %w", vm, err)
+	}
+	return nil
 }
 
 func (e environment) upload(ctx context.Context, vm, path, name string) error {
@@ -165,7 +200,7 @@ func (e environment) upload(ctx context.Context, vm, path, name string) error {
 }
 
 func (e environment) capture(ctx context.Context, vm, command, path string) error {
-	cmd := e.command(ctx, "ssh", vm, "-c", command)
+	cmd := e.ssh(ctx, vm, command)
 	out, err := cmd.Output()
 	if err != nil {
 		var failure *exec.ExitError
@@ -177,11 +212,60 @@ func (e environment) capture(ctx context.Context, vm, command, path string) erro
 	return os.WriteFile(path, out, 0644)
 }
 
+func (e environment) startVMs(ctx context.Context) error {
+	directory := filepath.Join(e.dir, "diagnostics", time.Now().UTC().Format("20060102T150405.000Z"))
+	if err := os.MkdirAll(directory, 0755); err != nil {
+		return err
+	}
+	log, err := os.Create(filepath.Join(directory, "vagrant-up.log"))
+	if err != nil {
+		return err
+	}
+	cmd := e.command(ctx, "up", "--provider=virtualbox")
+	output := io.MultiWriter(os.Stdout, log)
+	cmd.Stdout, cmd.Stderr = output, output
+	runErr := cmd.Run()
+	closeErr := log.Close()
+	if runErr != nil {
+		diagnostics, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		var collected error
+		for _, vm := range []string{"loadgen", "target"} {
+			collected = errors.Join(collected, e.saveVMFailure(diagnostics, directory, vm))
+		}
+		return errors.Join(fmt.Errorf("vagrant up failed: %w (diagnostics: %s)", runErr, directory), closeErr, collected)
+	}
+	return closeErr
+}
+
+func (e environment) saveVMFailure(ctx context.Context, directory, vm string) error {
+	data, err := os.ReadFile(filepath.Join(e.dir, "infra", ".vagrant", "machines", vm, "virtualbox", "id"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	id := strings.TrimSpace(string(data))
+	if id == "" {
+		return nil
+	}
+	screen, err := filepath.Abs(filepath.Join(directory, vm+"-console.png"))
+	if err != nil {
+		return err
+	}
+	// A powered-off VM has no screenshot. Collect its log regardless.
+	_ = exec.CommandContext(ctx, "VBoxManage", "controlvm", id, "screenshotpng", screen).Run()
+	output, logErr := exec.CommandContext(ctx, "VBoxManage", "showvminfo", id, "--log", "0").CombinedOutput()
+	writeErr := os.WriteFile(filepath.Join(directory, vm+"-VBox.log"), output, 0644)
+	return errors.Join(logErr, writeErr)
+}
+
 func (e environment) provision(ctx context.Context, m matrix) error {
 	if err := e.vagrant(ctx, "destroy", "-f"); err != nil {
 		return err
 	}
-	if err := e.vagrant(ctx, "up", "--provider=virtualbox"); err != nil {
+	if err := e.startVMs(ctx); err != nil {
 		return err
 	}
 	for _, vm := range []string{"target", "loadgen"} {

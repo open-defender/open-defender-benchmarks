@@ -63,6 +63,16 @@
       "repetitions": 1,
       "measure_seconds": 900
     },
+    "quick": {
+      "check_population_during_measurement": false,
+      "configurations": ["off", "all"],
+      "configurations_by_load": {
+        "medium": ["off", "ssh", "web-recon", "web-brute", "database", "resource", "network", "command", "web", "logs", "ebpf", "all"]
+      },
+      "loads": ["idle", "background", "low", "medium", "high"],
+      "repetitions": 1,
+      "measure_seconds": 60
+    },
     "reference": {
       "check_population_during_measurement": true,
       "configurations": ["off", "ssh", "web-recon", "web-brute", "database", "resource", "network", "command", "web", "logs", "ebpf", "all"],
