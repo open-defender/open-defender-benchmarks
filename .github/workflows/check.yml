@@ -1,0 +1,31 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go run ./cmd/bench plan --suite smoke
+      - run: go run ./cmd/bench plan --suite ip-1000
+      - run: go run ./cmd/bench plan --suite reference
+      - if: runner.os == 'Linux'
+        run: |
+          python3 -m py_compile infra/guest.py
+          ruby -c infra/Vagrantfile
+          sh -n infra/provision.sh

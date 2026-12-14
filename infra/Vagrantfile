@@ -1,0 +1,21 @@
+Vagrant.configure("2") do |config|
+  config.vm.box = ENV.fetch("BENCH_BOX", "bento/ubuntu-24.04")
+  config.vm.box_version = ENV.fetch("BENCH_BOX_VERSION")
+  config.vm.synced_folder ".", "/vagrant", disabled: true
+  config.vm.box_check_update = false
+  config.ssh.insert_key = false
+
+  {"loadgen" => ["172.30.0.3", 2048], "target" => ["172.30.0.2", 4096]}.each do |name, settings|
+    address, memory = settings
+    config.vm.define name do |guest|
+      guest.vm.hostname = name
+      guest.vm.network "private_network", ip: address, netmask: "255.255.224.0",
+                       virtualbox__intnet: "odbench-#{ENV.fetch("BENCH_RUN_ID")}"
+      guest.vm.provider "virtualbox" do |provider|
+        provider.cpus = 2
+        provider.memory = memory
+      end
+      guest.vm.provision "shell", path: "provision.sh"
+    end
+  end
+end

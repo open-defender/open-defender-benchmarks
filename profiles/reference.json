@@ -1,0 +1,73 @@
+{
+  "methodology": "draft-2",
+  "agent_revision": "6229384df9133674b1f60491b10e1df83c021a4c",
+  "seed": 1729,
+  "agent_modes": ["logger", "blocker"],
+  "source_population": {
+    "minimum_unique_ipv4": 1000,
+    "unique_ipv4": 1000,
+    "network_observation": "target_ingress",
+    "log_observation": "synthetic_records"
+  },
+  "agent_defaults": {
+    "log_engine": "syslog",
+    "exporter_enabled": false
+  },
+  "configurations": {
+    "off": { "service": "stopped", "monitors": [], "modes": [null] },
+    "ssh": { "monitors": ["ssh_monitor"] },
+    "web-recon": { "monitors": ["web_recon_monitor"] },
+    "web-brute": { "monitors": ["web_brute_monitor"] },
+    "database": { "monitors": ["database_monitor"] },
+    "resource": { "monitors": ["resource_monitor"], "modes": [null] },
+    "network": { "monitors": ["ebpf_monitors.network_antirecon"] },
+    "command": { "monitors": ["ebpf_monitors.user_command_controller"] },
+    "web": { "include": ["web-recon", "web-brute"] },
+    "logs": { "include": ["ssh", "web", "database"] },
+    "ebpf": { "include": ["network", "command"] },
+    "all": { "include": ["logs", "resource", "ebpf"] }
+  },
+  "active_rates_per_second": {
+    "auth_lines": 250,
+    "web_lines": 500,
+    "database_lines": 250,
+    "test_connections": 10,
+    "test_executions": 10
+  },
+  "loads": {
+    "idle": { "active": false, "marked_percent": 0 },
+    "background": { "active": true, "marked_percent": 0 },
+    "low": { "active": true, "marked_percent": 1 },
+    "medium": { "active": true, "marked_percent": 10 },
+    "high": { "active": true, "marked_percent": 50 }
+  },
+  "timing_seconds": {
+    "readiness": 180,
+    "warmup": 30,
+    "measure": 180,
+    "drain": 30,
+    "sample_interval": 1
+  },
+  "suites": {
+    "smoke": {
+      "check_population_during_measurement": false,
+      "configurations": ["off", "ssh", "all"],
+      "loads": ["medium"],
+      "repetitions": 1,
+      "measure_seconds": 30
+    },
+    "ip-1000": {
+      "check_population_during_measurement": true,
+      "configurations": ["off", "network", "all"],
+      "loads": ["medium"],
+      "repetitions": 1,
+      "measure_seconds": 900
+    },
+    "reference": {
+      "check_population_during_measurement": true,
+      "configurations": ["off", "ssh", "web-recon", "web-brute", "database", "resource", "network", "command", "web", "logs", "ebpf", "all"],
+      "loads": ["idle", "background", "low", "medium", "high"],
+      "repetitions": 5
+    }
+  }
+}
