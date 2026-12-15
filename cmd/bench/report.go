@@ -231,7 +231,8 @@ th {background:#e8eef8} h1 {margin-bottom:.5rem} label {margin-right:1rem}
 meter {display:block; width:7rem} .scroll {overflow:auto} code {overflow-wrap:anywhere}
 </style>
 <h1>Open Defender Benchmarks</h1>
-<p>{{.Manifest.Suite}} · {{.Manifest.Methodology}} · <code>{{.Manifest.Revision}}</code></p>
+<p>{{.Manifest.Suite}} · {{.Manifest.Methodology}}</p>
+<p><span data-i="Agent revision">Agent revision</span> {{if .Manifest.AgentRevision}}<code>{{.Manifest.AgentRevision}}</code>{{else}}<span data-i="Unavailable">Unavailable</span>{{end}} · <span data-i="Matrix baseline">Matrix baseline</span> <code>{{.Manifest.Revision}}</code></p>
 <p><label><span data-i="Language">Language</span> <select id="lang"><option value="en">English</option><option value="ru">Русский</option><option value="zh-CN">简体中文</option></select></label>
 <label><span data-i="Mode">Mode</span> <select id="mode"><option value="*" data-i="All">All</option><option>logger</option><option>blocker</option></select></label>
 <a href="summary.csv" data-i="Download CSV">Download CSV</a> ·
@@ -247,10 +248,10 @@ meter {display:block; width:7rem} .scroll {overflow:auto} code {overflow-wrap:an
 <td>{{.Unique}}</td><td>{{.BanRules}}</td><td>{{number .DeltaCPU}}</td><td>{{number .DeltaRAM}}</td></tr>{{end}}</tbody></table></div>
 <script>
 const terms = {
-  ru: ["Язык","Режим","Все","Скачать CSV","Прогон","Профиль","Нагрузка","Статус","CPU цели, %","RAM цели, МиБ","CPU агента, %","RAM агента, МиБ","Уникальные IPv4","Правила блокировки"],
-  "zh-CN": ["语言","模式","全部","下载 CSV","运行","配置","负载","状态","目标 CPU %","目标内存 MiB","代理 CPU %","代理内存 MiB","不同 IPv4","封禁规则"]
+  ru: ["Язык","Режим","Все","Скачать CSV","Прогон","Профиль","Нагрузка","Статус","CPU цели, %","RAM цели, МиБ","CPU агента, %","RAM агента, МиБ","Уникальные IPv4","Правила блокировки","Ревизия агента","Недоступна","Ревизия в матрице"],
+  "zh-CN": ["语言","模式","全部","下载 CSV","运行","配置","负载","状态","目标 CPU %","目标内存 MiB","代理 CPU %","代理内存 MiB","不同 IPv4","封禁规则","代理版本","不可用","矩阵基准版本"]
 };
-const keys = ["Language","Mode","All","Download CSV","Run","Profile","Load","Status","Target CPU %","Target RAM MiB","Agent CPU %","Agent RAM MiB","Unique IPv4","Ban rules"];
+const keys = ["Language","Mode","All","Download CSV","Run","Profile","Load","Status","Target CPU %","Target RAM MiB","Agent CPU %","Agent RAM MiB","Unique IPv4","Ban rules","Agent revision","Unavailable","Matrix baseline"];
 document.querySelector("#lang").addEventListener("change", ({target}) => {
   document.documentElement.lang = target.value;
   for (const cell of document.querySelectorAll("[data-i]")) {

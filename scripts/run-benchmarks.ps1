@@ -32,6 +32,8 @@ foreach ($suite in $selectedSuites) {
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $previousPath = $env:Path
 $previousVmCpus = [Environment]::GetEnvironmentVariable('BENCH_VM_CPUS', 'Process')
+$previousGoToolchain = [Environment]::GetEnvironmentVariable('GOTOOLCHAIN', 'Process')
+$previousGoProxy = [Environment]::GetEnvironmentVariable('GOPROXY', 'Process')
 try {
     foreach ($directory in @(
         (Join-Path $env:ProgramFiles 'Oracle\VirtualBox'),
@@ -58,6 +60,8 @@ try {
     $agent = (Get-Item -LiteralPath $AgentPath).FullName
     $sha256 = (Get-FileHash -LiteralPath $agent -Algorithm SHA256).Hash
     $env:BENCH_VM_CPUS = [string]$VmCpus
+    $env:GOTOOLCHAIN = 'local'
+    $env:GOPROXY = 'off'
     Write-Host "vCPUs per VM: $VmCpus"
 
     Push-Location -LiteralPath $repoRoot
@@ -92,4 +96,6 @@ try {
 finally {
     $env:Path = $previousPath
     [Environment]::SetEnvironmentVariable('BENCH_VM_CPUS', $previousVmCpus, 'Process')
+    [Environment]::SetEnvironmentVariable('GOTOOLCHAIN', $previousGoToolchain, 'Process')
+    [Environment]::SetEnvironmentVariable('GOPROXY', $previousGoProxy, 'Process')
 }

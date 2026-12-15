@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"debug/buildinfo"
 	"debug/elf"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,12 +27,14 @@ type manifest struct {
 	HostOS, HostArch                                      string
 	LogicalCPUs                                           int
 	VMCPUs                                                int
+	AgentRevision                                         string
 	Trials                                                []trial
 }
 
 type environment struct {
 	dir      string
 	manifest manifest
+	progress *log.Logger
 }
 
 func writeJSON(path string, value any) error {
@@ -64,6 +68,7 @@ func copyFile(src, dst string) error {
 func doctor(ctx context.Context) error {
 	for _, name := range []string{"vagrant", "VBoxManage"} {
 		cmd := exec.CommandContext(ctx, name, "--version")
+		cmd.Env = append(os.Environ(), "VAGRANT_CHECKPOINT_DISABLE=1")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("%s is required and must be on PATH: %w %s", name, err, out)
@@ -142,6 +147,14 @@ func prepare(ctx context.Context, profile, suite, agent, digest, box, version st
 		Methodology: m.Methodology, Started: start, HostOS: runtime.GOOS, HostArch: runtime.GOARCH,
 		LogicalCPUs: runtime.NumCPU(), VMCPUs: vmCPUs, Trials: plan,
 	}
+	if info, err := buildinfo.ReadFile(agent); err == nil {
+		for _, setting := range info.Settings {
+			if setting.Key == "vcs.revision" {
+				metadata.AgentRevision = setting.Value
+				break
+			}
+		}
+	}
 	if err = writeJSON(filepath.Join(dir, "manifest.json"), metadata); err != nil {
 		return err
 	}
@@ -152,7 +165,9 @@ func prepare(ctx context.Context, profile, suite, agent, digest, box, version st
 func (e environment) command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "vagrant", args...)
 	cmd.Dir = filepath.Join(e.dir, "infra")
-	cmd.Env = append(os.Environ(), "BENCH_BOX="+e.manifest.Box, "BENCH_BOX_VERSION="+e.manifest.BoxVersion, "BENCH_RUN_ID="+filepath.Base(e.dir), "VAGRANT_NO_COLOR=1")
+	cmd.Env = append(os.Environ(), "BENCH_BOX="+e.manifest.Box, "BENCH_BOX_VERSION="+e.manifest.BoxVersion,
+		"BENCH_RUN_ID="+filepath.Base(e.dir), "VAGRANT_NO_COLOR=1", "VAGRANT_CHECKPOINT_DISABLE=1")
+	cmd.WaitDelay = 10 * time.Second
 	vmCPUs := e.manifest.VMCPUs
 	if vmCPUs == 0 {
 		vmCPUs = 2 // Older archives used two vCPUs.
@@ -162,17 +177,17 @@ func (e environment) command(ctx context.Context, args ...string) *exec.Cmd {
 }
 
 func (e environment) vagrant(ctx context.Context, args ...string) error {
-	cmd := e.command(ctx, args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("vagrant %s: %w", strings.Join(args, " "), err)
+	label := "vagrant " + strings.Join(args, " ")
+	if err := e.stream(e.command(ctx, args...), label); err != nil {
+		return fmt.Errorf("%s: %w", label, err)
 	}
 	return nil
 }
 
 func (e environment) ssh(ctx context.Context, vm, command string) *exec.Cmd {
-	cmd := e.command(ctx, "ssh", vm, "--no-tty", "-c", command, "--", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15")
+	cmd := e.command(ctx, "ssh", vm, "--no-tty", "-c", command, "--",
+		"-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3")
 	if runtime.GOOS == "windows" {
 		// Match the SSH client shipped with Vagrant. Windows OpenSSH can
 		// reject the base box key even when Vagrant's upload succeeds.
@@ -182,11 +197,9 @@ func (e environment) ssh(ctx context.Context, vm, command string) *exec.Cmd {
 }
 
 func (e environment) remote(ctx context.Context, vm, command string) error {
-	cmd := e.ssh(ctx, vm, command)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("vagrant ssh %s: %w", vm, err)
+	label := vm + " SSH: " + command
+	if err := e.stream(e.ssh(ctx, vm, command), label); err != nil {
+		return fmt.Errorf("%s: %w", label, err)
 	}
 	return nil
 }
@@ -199,14 +212,23 @@ func (e environment) upload(ctx context.Context, vm, path, name string) error {
 	return e.vagrant(ctx, "upload", src, "/tmp/"+name, vm)
 }
 
-func (e environment) capture(ctx context.Context, vm, command, path string) error {
-	cmd := e.ssh(ctx, vm, command)
-	out, err := cmd.Output()
+func (e environment) sshOutput(ctx context.Context, vm, command, label string) (out []byte, err error) {
+	finish := e.watch(vm + " SSH: " + label)
+	defer func() { finish(err) }()
+	out, err = e.ssh(ctx, vm, command).Output()
 	if err != nil {
 		var failure *exec.ExitError
 		if errors.As(err, &failure) {
-			return fmt.Errorf("%s: %w: %s", vm, err, failure.Stderr)
+			return nil, fmt.Errorf("%s: %w: %s", vm, err, failure.Stderr)
 		}
+		return nil, err
+	}
+	return out, nil
+}
+
+func (e environment) capture(ctx context.Context, vm, command, path string) error {
+	out, err := e.sshOutput(ctx, vm, command, "collect "+filepath.Base(path))
+	if err != nil {
 		return err
 	}
 	return os.WriteFile(path, out, 0644)
@@ -221,12 +243,10 @@ func (e environment) startVMs(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cmd := e.command(ctx, "up", "--provider=virtualbox")
-	output := io.MultiWriter(os.Stdout, log)
-	cmd.Stdout, cmd.Stderr = output, output
-	runErr := cmd.Run()
+	runErr := e.stream(e.command(ctx, "up", "--provider=virtualbox"), "boot and provision both VMs", log)
 	closeErr := log.Close()
 	if runErr != nil {
+		e.progress.Printf("Saving VirtualBox diagnostics in %s", directory)
 		diagnostics, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		var collected error
@@ -272,7 +292,10 @@ func (e environment) provision(ctx context.Context, m matrix) error {
 		if err := e.upload(ctx, vm, filepath.Join(e.dir, "infra", "guest.py"), "odbench-guest.py"); err != nil {
 			return err
 		}
-		if err := e.remote(ctx, vm, "sudo install -m 644 /tmp/odbench-guest.py /opt/odbench/guest.py && sudo python3 /opt/odbench/guest.py setup "+vm+" "+strconv.Itoa(m.Population.Count)); err != nil {
+		if err := e.remote(ctx, vm, "sudo install -m 644 /tmp/odbench-guest.py /opt/odbench/guest.py"); err != nil {
+			return err
+		}
+		if err := e.remote(ctx, vm, "sudo python3 /opt/odbench/guest.py setup "+vm+" "+strconv.Itoa(m.Population.Count)); err != nil {
 			return err
 		}
 		if err := e.capture(ctx, vm, "uname -a && lscpu && cat /etc/os-release && dpkg-query -W", filepath.Join(e.dir, vm+"-environment.txt")); err != nil {
@@ -294,6 +317,32 @@ func (e environment) provision(ctx context.Context, m matrix) error {
 		}
 	}
 	return nil
+}
+
+func (e environment) checkCachedBox(ctx context.Context) (err error) {
+	finish := e.watch("check local Vagrant box cache")
+	defer func() { finish(err) }()
+	output, err := e.command(ctx, "box", "list").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("list cached Vagrant boxes: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	if !cachedVirtualBoxBox(string(output), e.manifest.Box, e.manifest.BoxVersion) {
+		return fmt.Errorf("box %q version %q is not in the local VirtualBox cache; when online, run: vagrant box add %q --box-version %q --provider=virtualbox --architecture=amd64",
+			e.manifest.Box, e.manifest.BoxVersion, e.manifest.Box, e.manifest.BoxVersion)
+	}
+	e.progress.Printf("Using cached VirtualBox box %s %s", e.manifest.Box, e.manifest.BoxVersion)
+	return nil
+}
+
+func cachedVirtualBoxBox(list, name, version string) bool {
+	for _, line := range strings.Split(list, "\n") {
+		fields := strings.Fields(strings.NewReplacer("(", " ", ")", " ", ",", " ").Replace(line))
+		if len(fields) >= 3 && fields[0] == name && fields[1] == "virtualbox" && fields[2] == version &&
+			(len(fields) == 3 || fields[3] == "amd64" || fields[3] == "unknown") {
+			return true
+		}
+	}
+	return false
 }
 
 type status struct{ State, Reason string }
@@ -326,15 +375,44 @@ func execute(ctx context.Context, dir string) (result error) {
 	}
 	file.Close()
 	defer os.Remove(lock)
-	e := environment{dir, metadata}
+	logPath := filepath.Join(dir, "run.log")
+	runLog, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, runLog.Close()) }()
+	e := environment{dir: dir, manifest: metadata,
+		progress: log.New(io.MultiWriter(os.Stdout, runLog), "", log.Ldate|log.Ltime|log.LUTC)}
+	releaseAwake := holdHostAwake(e.progress)
+	defer releaseAwake()
+	started := time.Now()
+	e.progress.Printf("Suite %s (%d trials), UTC timestamps, log: %s", metadata.Suite, len(metadata.Trials), logPath)
+	if metadata.AgentRevision == "" {
+		e.progress.Printf("Agent revision unavailable in binary build information; SHA-256 %s", metadata.SHA256)
+	} else if metadata.AgentRevision != metadata.Revision {
+		e.progress.Printf("Agent binary revision %s differs from matrix baseline %s", metadata.AgentRevision, metadata.Revision)
+	}
+	if err := e.checkCachedBox(ctx); err != nil {
+		return err
+	}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		result = errors.Join(result, e.vagrant(cleanup, "destroy", "-f"), report(dir))
+		e.progress.Print("Cleaning up suite VMs")
+		destroyErr := e.vagrant(cleanup, "destroy", "-f")
+		e.progress.Print("Generating report.html and summary.csv")
+		result = errors.Join(result, destroyErr, report(dir))
+		if result != nil {
+			e.progress.Printf("Suite %s ended with errors (elapsed %s): %v", metadata.Suite, time.Since(started).Round(time.Second), result)
+		} else {
+			e.progress.Printf("Suite %s complete (elapsed %s)", metadata.Suite, time.Since(started).Round(time.Second))
+		}
 	}()
+	e.progress.Print("Preparing clean VM snapshots")
 	if err = e.provision(ctx, m); err != nil {
 		return err
 	}
+	e.progress.Print("VM preparation complete; starting trial loop")
 	for i, t := range metadata.Trials {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -346,6 +424,10 @@ func execute(ctx context.Context, dir string) (result error) {
 			var previous status
 			if err = readJSON(filepath.Join(path, "status.json"), &previous); err == nil {
 				if previous.State != "invalid" {
+					e.progress.Printf("Trial %d/%d already recorded: %s", i+1, len(metadata.Trials), previous.State)
+					if previous.State != "valid" {
+						result = errors.Join(result, fmt.Errorf("trial %03d: %s: %s", i+1, previous.State, previous.Reason))
+					}
 					break
 				}
 				continue
@@ -356,16 +438,21 @@ func execute(ctx context.Context, dir string) (result error) {
 			if err = os.MkdirAll(path, 0755); err != nil {
 				return err
 			}
+			trialStart := time.Now()
+			e.progress.Printf("Trial %d/%d attempt %d: profile=%s mode=%q load=%s repeat=%d measurement=%ds",
+				i+1, len(metadata.Trials), attempt, t.Profile, t.Mode, t.Load, t.Repetition, t.Measure)
 			state, trialErr := e.runTrial(ctx, m, t, path)
 			if trialErr != nil {
 				state = status{"invalid", trialErr.Error()}
-				fmt.Fprintln(os.Stderr, trialErr)
 			}
 			if err = writeJSON(filepath.Join(path, "status.json"), state); err != nil {
 				return err
 			}
+			e.progress.Printf("Trial %d/%d attempt %d: %s (elapsed %s) %s",
+				i+1, len(metadata.Trials), attempt, state.State, time.Since(trialStart).Round(time.Second), state.Reason)
 			if trialErr != nil && ctx.Err() == nil && !retriedInfrastructureFailure {
 				retriedInfrastructureFailure = true
+				e.progress.Printf("Retrying trial %d/%d after an infrastructure error", i+1, len(metadata.Trials))
 				continue
 			}
 			if state.State != "valid" {

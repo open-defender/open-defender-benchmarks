@@ -1,8 +1,11 @@
 #!/bin/sh
 set -eu
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -q
-apt-get install -y --no-install-recommends python3 iptables tcpdump
+for tool in python3 iptables ip6tables tcpdump ip; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        echo "Offline provisioning requires $tool in the Vagrant box. Install it in the image before benchmarking." >&2
+        exit 1
+    fi
+done
 systemctl disable --now apt-daily.timer apt-daily-upgrade.timer || true
 systemctl stop apt-daily.service apt-daily-upgrade.service || true
 swapoff -a

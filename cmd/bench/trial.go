@@ -33,10 +33,10 @@ func agentConfig(t trial) map[string]any {
 		return "disabled"
 	}
 	patterns := map[string][2]string{
-		"ssh_monitor":       {"auth", `^ssh match (?P<ip>[0-9.]+)$`},
-		"web_recon_monitor": {"web", `^recon match (?P<ip>[0-9.]+)$`},
-		"web_brute_monitor": {"web", `^brute match (?P<ip>[0-9.]+)$`},
-		"database_monitor":  {"database", `^database match (?P<ip>[0-9.]+)$`},
+		"ssh_monitor":       {"auth", `^ssh match (?P<ip>[0-9.]+)\r?\n?$`},
+		"web_recon_monitor": {"web", `^recon match (?P<ip>[0-9.]+)\r?\n?$`},
+		"web_brute_monitor": {"web", `^brute match (?P<ip>[0-9.]+)\r?\n?$`},
+		"database_monitor":  {"database", `^database match (?P<ip>[0-9.]+)\r?\n?$`},
 	}
 	for name, fixture := range patterns {
 		config[name] = map[string]any{"mode": mode(name), "engine": "syslog", "pattern": fixture[1], "log_path": "/opt/odbench/" + fixture[0] + ".log", "tries": 5, "window_seconds": 60, "ban_seconds": 300}
@@ -54,8 +54,8 @@ func agentConfig(t trial) map[string]any {
 	return config
 }
 
-func (e environment) runTrial(ctx context.Context, m matrix, t trial, path string) (status, error) {
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(t.Measure+m.Timing["readiness"]+m.Timing["warmup"]+m.Timing["drain"]+360)*time.Second)
+func (e environment) runTrial(parent context.Context, m matrix, t trial, path string) (status, error) {
+	ctx, cancel := context.WithTimeout(parent, time.Duration(t.Measure+m.Timing["readiness"]+m.Timing["warmup"]+m.Timing["drain"]+360)*time.Second)
 	defer cancel()
 	for _, vm := range []string{"target", "loadgen"} {
 		if err := e.vagrant(ctx, "snapshot", "restore", vm, "clean", "--no-provision"); err != nil {
@@ -92,7 +92,7 @@ func (e environment) runTrial(ctx context.Context, m matrix, t trial, path strin
 	}
 	for _, vm := range []string{"target", "loadgen"} {
 		start := time.Now()
-		out, err := e.ssh(ctx, vm, "date +%s.%N").Output()
+		out, err := e.sshOutput(ctx, vm, "date +%s.%N", "check guest clock")
 		if err != nil {
 			return status{}, err
 		}
@@ -107,6 +107,12 @@ func (e environment) runTrial(ctx context.Context, m matrix, t trial, path strin
 		}
 	}
 	start := time.Now().Add(20 * time.Second).Unix()
+	warmupAt := time.Unix(start, 0).UTC().Add(time.Duration(m.Timing["readiness"]) * time.Second)
+	measureAt := warmupAt.Add(time.Duration(m.Timing["warmup"]) * time.Second)
+	measureEnd := measureAt.Add(time.Duration(t.Measure) * time.Second)
+	e.progress.Printf("Guest schedule (UTC): warmup %s, measurement %s to %s, drain until %s",
+		warmupAt.Format(time.RFC3339), measureAt.Format(time.RFC3339), measureEnd.Format(time.RFC3339),
+		measureEnd.Add(time.Duration(m.Timing["drain"])*time.Second).Format(time.RFC3339))
 	results := make(chan error, 2)
 	for _, vm := range []string{"target", "loadgen"} {
 		go func(vm string) {
@@ -114,17 +120,21 @@ func (e environment) runTrial(ctx context.Context, m matrix, t trial, path strin
 		}(vm)
 	}
 	runErr := errors.Join(<-results, <-results)
+	runErr = errors.Join(runErr, ctx.Err())
+	e.progress.Print("Guest commands ended; collecting trial artifacts")
+	captureCtx, stopCapture := context.WithTimeout(parent, 90*time.Second)
+	defer stopCapture()
 	var collectErr error
 	for _, vm := range []string{"target", "loadgen"} {
 		for _, name := range []string{"metrics.csv", "workload.json"} {
-			collectErr = errors.Join(collectErr, e.capture(ctx, vm, "sudo cat /opt/odbench/"+name, filepath.Join(path, vm+"-"+name)))
+			collectErr = errors.Join(collectErr, e.capture(captureCtx, vm, "sudo cat /opt/odbench/"+name, filepath.Join(path, vm+"-"+name)))
 		}
 	}
 	if t.Profile != "off" {
-		collectErr = errors.Join(collectErr, e.capture(ctx, "target", "sudo journalctl -u open-defender.service --no-pager -o json", filepath.Join(path, "events.jsonl")))
+		collectErr = errors.Join(collectErr, e.capture(captureCtx, "target", "sudo journalctl -u open-defender.service --no-pager -o json", filepath.Join(path, "events.jsonl")))
 	}
 	for _, name := range []string{"ingress.txt", "firewall.txt"} {
-		collectErr = errors.Join(collectErr, e.capture(ctx, "target", "sudo cat /opt/odbench/"+name, filepath.Join(path, name)))
+		collectErr = errors.Join(collectErr, e.capture(captureCtx, "target", "sudo cat /opt/odbench/"+name, filepath.Join(path, name)))
 	}
 	if err := errors.Join(runErr, collectErr); err != nil {
 		return status{}, err
@@ -149,6 +159,13 @@ func assess(path string, m matrix, t trial) (status, error) {
 		}
 		if len(observations) < 2 || observations[len(observations)-1].Elapsed-observations[0].Elapsed < float64(t.Measure)*0.98 || len(observations) < t.Measure*99/100+1 {
 			return status{"invalid", vm + " has incomplete measurements"}, nil
+		}
+		if vm == "target" && t.Profile != "off" {
+			for _, observation := range observations {
+				if !observation.Service {
+					return status{"invalid", "target is missing Open Defender CPU or RAM samples"}, nil
+				}
+			}
 		}
 	}
 	if t.Profile != "off" && (!receiver.Active || receiver.Restarts > 0) {

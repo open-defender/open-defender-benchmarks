@@ -1,0 +1,59 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func TestGuestReadsMarkedPercentFromRunnerSettings(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the guest script imports the Linux pwd module")
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is required to exercise the guest script")
+	}
+	m, err := readMatrix(filepath.Join("..", "..", "profiles", "reference.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := guestSettings{
+		Trial:   trial{Seed: 1, Measure: 1},
+		Load:    m.Loads["medium"],
+		Rates:   m.Rates,
+		Timing:  map[string]int{"warmup": 1},
+		Sources: m.Population.Count,
+	}
+	input, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := `
+import json
+import runpy
+import sys
+
+generate = runpy.run_path(sys.argv[1])["generate"]
+batches = []
+generate.__globals__.update(
+    collect=lambda *args: None,
+    probe=lambda *args: True,
+    send=batches.append,
+    wait_until=lambda deadline: None,
+)
+counts = generate(json.load(sys.stdin), 0)
+assert counts["Attempts"] == counts["Connected"] == 10, counts
+assert len(batches) == 2, len(batches)
+assert sum(batches[0]["execute"]) == 0, batches[0]["execute"]
+assert sum(batches[1]["execute"]) == 1, batches[1]["execute"]
+`
+	cmd := exec.Command(python, "-c", code, filepath.Join("..", "..", "infra", "guest.py"))
+	cmd.Stdin = bytes.NewReader(input)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("guest workload failed: %v\n%s", err, output)
+	}
+}

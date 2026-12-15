@@ -10,6 +10,7 @@ import os
 import pathlib
 import pwd
 import random
+import shlex
 import signal
 import socket
 import socketserver
@@ -28,7 +29,9 @@ FIXTURE_BANK = {"auth": 0, "recon": 1, "brute": 2, "database": 3}
 SERVICE = "open-defender.service"
 
 
-def command(*args, **kwargs):
+def command(*args, trace=False, **kwargs):
+    if trace:
+        print(f"[guest setup] {shlex.join(args)}", flush=True)
     return subprocess.check_output(args, text=True, **kwargs).strip()
 
 
@@ -44,33 +47,40 @@ def sources(count):
 
 
 def setup(role, count):
+    print(f"[{role}] Checking the test interface and disabling swap", flush=True)
     device = iface(GENERATOR if role == "loadgen" else TARGET)
-    command("swapoff", "-a")
+    command("swapoff", "-a", trace=True)
     if not pathlib.Path("/sys/fs/cgroup/cgroup.controllers").exists():
         raise RuntimeError("cgroup v2 is required")
     if role == "loadgen":
+        print(f"[{role}] Adding {count} test addresses to {device}", flush=True)
         aliases = "".join(f"address add {address}/32 dev {device}\n" for address in sources(count))
-        command("ip", "-batch", "-", input=aliases)
+        command("ip", "-batch", "-", input=aliases, trace=True)
     else:
+        print(f"[{role}] Preparing local test executables and snapshot directory", flush=True)
         for label in ("neutral", "marked"):
             path = ROOT / f"odbench-{label}"
             path.write_bytes(pathlib.Path("/usr/bin/true").read_bytes())
             path.chmod(0o755)
         (ROOT / "snapshots").mkdir(exist_ok=True)
-    # Keep SSH replies and local test traffic available and close new guest egress.
-    command("iptables", "-P", "OUTPUT", "DROP")
-    command("iptables", "-A", "OUTPUT", "-o", "lo", "-j", "ACCEPT")
-    command("iptables", "-A", "OUTPUT", "-o", device, "-d", "172.30.0.0/19", "-j", "ACCEPT")
-    command("iptables", "-A", "OUTPUT", "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT")
-    command("ip6tables", "-P", "OUTPUT", "DROP")
+    # Install the allow rules before changing the policy of the live SSH connection.
+    print(f"[{role}] Applying guest egress rules on {device}", flush=True)
+    command("iptables", "-A", "OUTPUT", "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT", trace=True)
+    command("iptables", "-A", "OUTPUT", "-o", "lo", "-j", "ACCEPT", trace=True)
+    command("iptables", "-A", "OUTPUT", "-o", device, "-d", "172.30.0.0/19", "-j", "ACCEPT", trace=True)
+    command("iptables", "-P", "OUTPUT", "DROP", trace=True)
+    command("ip6tables", "-P", "OUTPUT", "DROP", trace=True)
+    print(f"[{role}] Guest setup complete", flush=True)
 
 
 def prepare(settings):
+    print("[target] Preparing test logs and Open Defender service", flush=True)
     for stream in STREAMS:
         (ROOT / f"{stream}.log").touch()
     trial = settings["Trial"]
     if trial["Profile"] == "off":
         command("systemctl", "stop", SERVICE)
+        print("[target] Open Defender stopped for the control trial", flush=True)
         return
     if "ebpf_monitors.user_command_controller" in trial["Monitors"]:
         lsm = pathlib.Path("/sys/kernel/security/lsm")
@@ -79,9 +89,11 @@ def prepare(settings):
             raise RuntimeError("the guest needs BTF and active BPF LSM")
     pathlib.Path("/etc/open-defender/config.yaml").write_bytes(
         pathlib.Path("/tmp/odbench-config.yaml").read_bytes())
+    print("[target] Checking the Open Defender configuration", flush=True)
     command(str(ROOT / "open-defender"), "-t")
     print(command(str(ROOT / "open-defender"), "-s"), flush=True)
     command("systemctl", "start", SERVICE)
+    print("[target] Open Defender service started", flush=True)
 
 
 def wait_until(deadline):
@@ -258,6 +270,7 @@ def send(body):
 
 def generate(settings, start):
     trial, timing, load = settings["Trial"], settings["Timing"], settings["Load"]
+    marked_percent = load["marked_percent"]
     rng = random.Random(trial["Seed"])
     addresses = sources(settings["Sources"])
     rng.shuffle(addresses)
@@ -272,7 +285,7 @@ def generate(settings, start):
             pending = []
             for tick in range(-timing["warmup"], trial["Measure"]):
                 wait_until(start + tick)
-                marked = load["Marked"] if tick >= 0 else 0
+                marked = marked_percent if tick >= 0 else 0
                 records = batch(settings, abs(tick), marked, offset)
                 posted = log_worker.submit(send, records)
                 probes = []
@@ -319,8 +332,11 @@ def main():
     start = time.monotonic() + epoch - time.time()
     if start - time.monotonic() <= settings["Timing"]["warmup"]:
         raise RuntimeError("guest started too late for warmup")
-    counts = target(settings, start, epoch) if sys.argv[2] == "target" else generate(settings, start)
+    role = sys.argv[2]
+    print(f"[{role}] Guest workload scheduled; first sample in {start - time.monotonic():.0f}s", flush=True)
+    counts = target(settings, start, epoch) if role == "target" else generate(settings, start)
     (ROOT / "workload.json").write_text(json.dumps(counts) + "\n")
+    print(f"[{role}] Guest workload complete; measurements ready", flush=True)
 
 
 if __name__ == "__main__":

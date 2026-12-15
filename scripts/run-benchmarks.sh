@@ -47,6 +47,7 @@ box=${BENCH_BOX:-bento/ubuntu-24.04}
 box_version=${BENCH_BOX_VERSION:-202510.26.0}
 
 cd -- "$repo_root"
+export GOTOOLCHAIN=local GOPROXY=off
 go run ./cmd/bench doctor
 for suite in "${suites[@]}"; do
     printf '\nRunning %s\n' "$suite"

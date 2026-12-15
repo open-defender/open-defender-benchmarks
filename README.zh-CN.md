@@ -20,6 +20,8 @@ go run ./cmd/bench run --suite smoke --agent PATH_TO_BINARY --agent-sha256 HEX_D
 
 常规顺序为 `smoke`、`ip-1000` 和 `quick`。44 次运行的各阶段共需 4 小时 47 分 30 秒，另计虚拟机和构件操作。需要完整矩阵时，请显式运行 `reference`。
 
+可通过控制台或 `results/<run-id>/run.log` 查看进度。日志记录虚拟机准备步骤、运行编号与结果，以及按 UTC 表示的计划测量时段。每隔 30 秒输出一次 `WAIT`，显示仍在执行的命令及其耗时。
+
 [启动脚本](scripts/)会计算代理文件的校验和，并依次运行选定的套件。未指定套件时，按常规顺序运行。从仓库根目录执行以下任一命令即可运行单个套件。
 
 | 环境 | 示例 |
@@ -31,6 +33,16 @@ go run ./cmd/bench run --suite smoke --agent PATH_TO_BINARY --agent-sha256 HEX_D
 省略代理路径时，脚本会提示输入。Bash 中可用多个独立参数指定套件。Windows 中可用 `-Suites "smoke,quick"`。Windows 脚本默认给每台虚拟机分配一个 vCPU，可用 `-VmCpus 2` 调整。所有脚本默认使用 Bento 镜像版本 `202510.26.0`。
 
 如果 Ubuntu 在 Windows 宿主机上的 VirtualBox 中启动停滞，请在开始新套件前在 PowerShell 中设置 `$env:BENCH_VM_CPUS = '1'`。两台虚拟机将各使用一个 vCPU。运行器将此设置写入清单，并在恢复套件时继续使用。请比较使用相同 vCPU 数量的运行结果。
+
+### 离线运行
+
+预先安装 Go、Vagrant 和 VirtualBox，将 Linux amd64 代理程序保存在本地，并在联网时缓存固定版本的镜像。
+
+```text
+vagrant box add bento/ubuntu-24.04 --box-version 202510.26.0 --provider=virtualbox --architecture=amd64
+```
+
+启动脚本使用本地 Go 工具链。运行器要求镜像已进入本地缓存，并禁用 Vagrant 更新检查。客户机配置使用镜像自带的工具。自定义镜像必须包含 `python3`、`iptables`、`ip6tables`、`tcpdump` 和 `ip`。两台虚拟机仍使用内部网络和宿主机的 SSH 转发。在 Windows 上，运行器会在套件运行期间请求系统保持唤醒。
 
 GitHub 工作流使用标签为 `open-defender-bench` 的专用 Linux 运行器。在仓库变量中设置 `BENCH_AGENT_PATH`、`BENCH_AGENT_SHA256` 和 `BENCH_BOX_VERSION`。使用自定义镜像时设置 `BENCH_BOX`。试运行通过后，将 `BENCH_RUNNER_ENABLED` 设为 `true` 启用工作流。GitHub 会将 HTML、CSV 和 SVG 报告保存为构件。
 

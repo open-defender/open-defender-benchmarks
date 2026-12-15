@@ -20,6 +20,8 @@ The default box name is `bento/ubuntu-24.04`. Its target VM provisioning enables
 
 The usual sequence is `smoke`, `ip-1000`, then `quick`. It budgets 4 h 47 min 30 s for 44 trials, plus VM and artifact operations. Run `reference` explicitly for the full matrix.
 
+Watch the console or follow `results/<run-id>/run.log`. The log shows VM setup steps, trial numbers and outcomes, and the planned measurement window in UTC. A `WAIT` message every 30 seconds names the command that is still running and shows its elapsed time.
+
 The [launch scripts](scripts/) calculate the agent checksum and run the selected suites in order. With no suite specified, they use the usual sequence. Run a single suite from the repository root with one of these commands.
 
 | Shell | Example |
@@ -31,6 +33,16 @@ The [launch scripts](scripts/) calculate the agent checksum and run the selected
 Omit the agent path to enter it when prompted. Select multiple suites as separate arguments in Bash or use `-Suites "smoke,quick"` on Windows. The Windows scripts default to one vCPU per VM and accept `-VmCpus 2` to change it. All scripts default to Bento version `202510.26.0`.
 
 On a Windows host where Ubuntu stalls during boot under VirtualBox, try setting `$env:BENCH_VM_CPUS = '1'` in PowerShell before starting a new suite. Both VMs then use one vCPU. The runner records that setting in the manifest and reuses it on resume. Compare results only across runs with the same vCPU count.
+
+### Run offline
+
+Install Go, Vagrant and VirtualBox once and keep the Linux amd64 agent binary on disk. Cache the pinned image while online:
+
+```text
+vagrant box add bento/ubuntu-24.04 --box-version 202510.26.0 --provider=virtualbox --architecture=amd64
+```
+
+The launch scripts use the local Go toolchain. The runner requires the box in the local cache and skips Vagrant update checks. Guest provisioning uses the tools already in the image. Custom images must include `python3`, `iptables`, `ip6tables`, `tcpdump` and `ip`. The two VMs still use their private network and host SSH forwarding. On Windows, the runner requests that the system stay awake while the suite runs.
 
 The GitHub workflow uses a dedicated Linux runner with the `open-defender-bench` label. Set `BENCH_AGENT_PATH`, `BENCH_AGENT_SHA256` and `BENCH_BOX_VERSION` in repository variables. Set `BENCH_BOX` for a custom image. Enable the workflow with `BENCH_RUNNER_ENABLED=true` after the runner passes the local pilot. The workflow uploads the HTML, CSV and SVG reports.
 
