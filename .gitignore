@@ -2,3 +2,4 @@
 /bench
 /bench.exe
 /.vagrant/
+__pycache__

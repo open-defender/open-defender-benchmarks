@@ -157,7 +157,7 @@ def receiver(start, finish):
                 self.send_error(400)
                 return
             body = json.loads(self.rfile.read(size))
-            measured = start <= time.monotonic() < finish
+            measured = 0 <= body["tick"] < finish - start
             for stream in STREAMS:
                 records = body[stream]
                 with (ROOT / f"{stream}.log").open("a") as output:
@@ -287,6 +287,7 @@ def generate(settings, start):
                 wait_until(start + tick)
                 marked = marked_percent if tick >= 0 else 0
                 records = batch(settings, abs(tick), marked, offset)
+                records["tick"] = tick
                 posted = log_worker.submit(send, records)
                 probes = []
                 for i in range(rate):
