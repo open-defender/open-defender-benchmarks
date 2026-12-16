@@ -24,7 +24,7 @@ if ($selectedSuites.Count -eq 0) {
     throw 'Select at least one benchmark suite.'
 }
 foreach ($suite in $selectedSuites) {
-    if ($suite -cnotin @('smoke', 'ip-1000', 'quick', 'reference')) {
+    if ($suite -cnotin @('smoke', 'ip-1000', 'quick', 'monitors', 'reference')) {
         throw "Unknown suite: $suite"
     }
 }

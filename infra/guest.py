@@ -228,11 +228,11 @@ def target(settings, start, epoch):
     return counts
 
 
-def probe(address, marked):
+def probe(address, marked, *, handshake_only=False):
     try:
         with socket.create_connection((TARGET, MARKED_PORT if marked else NORMAL_PORT),
                                       timeout=0.4, source_address=(address, 0)) as conn:
-            return conn.recv(2) == b"ok"
+            return handshake_only or conn.recv(2) == b"ok"
     except (TimeoutError, ConnectionError):
         return False
 
@@ -276,6 +276,7 @@ def generate(settings, start):
     rng.shuffle(addresses)
     offset = rng.randrange(2048)
     counts = {"Attempts": 0, "Connected": 0, "Errors": 0}
+    last_marked_address = None
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as collector, \
             concurrent.futures.ThreadPoolExecutor(max_workers=16) as workers, \
             concurrent.futures.ThreadPoolExecutor(max_workers=1) as log_worker:
@@ -294,7 +295,10 @@ def generate(settings, start):
                     wait_until(start + tick + i / rate)
                     index = max(0, tick) * rate + i
                     selected = (index * marked % 100) < marked
-                    probes.append(workers.submit(probe, addresses[index % len(addresses)], selected))
+                    address = addresses[index % len(addresses)]
+                    if selected:
+                        last_marked_address = address
+                    probes.append(workers.submit(probe, address, selected))
                 if tick >= 0:
                     counts["Attempts"] += len(probes)
                 pending.append((tick, posted, probes))
@@ -303,6 +307,15 @@ def generate(settings, start):
             for entry in pending:
                 settle(counts, *entry)
         sampled.result()
+    if trial.get("CheckReconnect") and last_marked_address is not None:
+        # Leave time for the last alert to be processed and keep these
+        # connections outside the measurement and source-population window.
+        wait_until(start + trial["Measure"] + 2)
+        counts["Reconnect"] = {
+            "Source": last_marked_address,
+            "Connected": probe(last_marked_address, False, handshake_only=True),
+            "ControlConnected": probe(GENERATOR, False, handshake_only=True),
+        }
     return counts
 
 

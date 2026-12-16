@@ -145,6 +145,39 @@ func (e environment) runTrial(parent context.Context, m matrix, t trial, path st
 type counts struct {
 	Attempts, Connected, Executed, Denied, Errors, Unique, LogLines, Restarts, BanRules int
 	Active                                                                              bool
+	Reconnect                                                                           *reconnect
+}
+
+type reconnect struct {
+	Source                      string
+	Connected, ControlConnected bool
+}
+
+func checkReconnect(path string, t trial, result *reconnect) (status, error) {
+	if result == nil || result.Source == "" || !result.ControlConnected {
+		return status{"invalid", "reconnect or unblocked control connection could not be verified"}, nil
+	}
+	expectBlock := t.Mode == "blocker" && slices.Contains(t.Monitors, "ebpf_monitors.network_antirecon")
+	if result.Connected == expectBlock {
+		return status{"failed", fmt.Sprintf("unexpected reconnect outcome from %s (connected=%t)", result.Source, result.Connected)}, nil
+	}
+	if expectBlock {
+		data, err := os.ReadFile(filepath.Join(path, "firewall.txt"))
+		if err != nil {
+			return status{}, err
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 9 || (fields[2] != "DROP" && fields[2] != "REJECT") || strings.TrimSuffix(fields[7], "/32") != result.Source {
+				continue
+			}
+			if packets, err := strconv.ParseUint(fields[0], 10, 64); err == nil && packets > 0 {
+				return status{"valid", ""}, nil
+			}
+		}
+		return status{"invalid", "reconnect failed without a matching firewall rule recording packet drops"}, nil
+	}
+	return status{"valid", ""}, nil
 }
 
 func assess(path string, m matrix, t trial) (status, error) {
@@ -218,6 +251,9 @@ func assess(path string, m matrix, t trial) (status, error) {
 		if t.Mode == "logger" && (receiver.BanRules > 0 || receiver.Denied > 0) {
 			return status{"failed", "unexpected enforcement in logger mode"}, nil
 		}
+	}
+	if t.CheckReconnect {
+		return checkReconnect(path, t, sender.Reconnect)
 	}
 	return status{"valid", ""}, nil
 }

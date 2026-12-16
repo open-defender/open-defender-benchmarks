@@ -20,6 +20,16 @@ The default box name is `bento/ubuntu-24.04`. Its target VM provisioning enables
 
 The usual sequence is `smoke`, `ip-1000`, then `quick`. It budgets 4 h 47 min 30 s for 44 trials, plus VM and artifact operations. Run `reference` explicitly for the full matrix.
 
+The `monitors` suite runs each monitor and group in both supported modes at medium load, alongside an `off` control. It contains 22 trials and takes at least 1 h 50 min plus VM operations. It uses one repetition, so repeat the suite to study variation. The `quick` suite also contains these comparisons.
+
+Generate charts from any saved summary with Python 3:
+
+```text
+python scripts/plot-summary.py results/<run-id>/summary.csv
+```
+
+Open `summary-charts/index.html` in that run directory. The charts show individual runs and medians for agent CPU and RAM and target changes relative to the control. Values include shared agent overhead and are not additive.
+
 Watch the console or follow `results/<run-id>/run.log`. The log shows VM setup steps, trial numbers and outcomes, and the planned measurement window in UTC. A `WAIT` message every 30 seconds names the command that is still running and shows its elapsed time.
 
 The [launch scripts](scripts/) calculate the agent checksum and run the selected suites in order. With no suite specified, they use the usual sequence. Run a single suite from the repository root with one of these commands.

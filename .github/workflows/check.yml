@@ -24,6 +24,7 @@ jobs:
       - run: go run ./cmd/bench plan --suite smoke
       - run: go run ./cmd/bench plan --suite ip-1000
       - run: go run ./cmd/bench plan --suite quick
+      - run: go run ./cmd/bench plan --suite monitors
       - run: go run ./cmd/bench plan --suite reference
       - if: runner.os == 'Linux'
         run: |

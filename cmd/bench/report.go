@@ -100,6 +100,7 @@ type reportRow struct {
 	Target, Generator                             *measurement
 	DeltaCPU, DeltaRAM, ModeCPU, ModeRAM          *float64
 	Unique, BanRules, Attempts, Connected, Denied int
+	Reconnect                                     *reconnect
 }
 
 func report(dir string) error {
@@ -134,6 +135,7 @@ func report(dir string) error {
 			_ = readJSON(filepath.Join(attempt, "loadgen-workload.json"), &sender)
 			row.Unique, row.BanRules, row.Denied = target.Unique, target.BanRules, target.Denied
 			row.Attempts, row.Connected = sender.Attempts, sender.Connected
+			row.Reconnect = sender.Reconnect
 			break
 		}
 		if row.Status.State == "valid" && row.Target != nil {
@@ -200,7 +202,7 @@ func summaryCSV(dir string, rows []reportRow) error {
 		return err
 	}
 	writer := csv.NewWriter(file)
-	_ = writer.Write([]string{"id", "profile", "mode", "load", "repeat", "status", "reason", "target_cpu_pct", "target_ram_mib", "service_cpu_pct_one_core", "service_ram_mib", "loadgen_cpu_pct", "loadgen_ram_mib", "delta_cpu_pp", "delta_ram_mib", "blocker_minus_logger_cpu_pp", "blocker_minus_logger_ram_mib", "unique_ipv4", "ban_rules_at_end", "connections_attempted", "connections_completed", "command_denials"})
+	_ = writer.Write([]string{"id", "profile", "mode", "load", "repeat", "status", "reason", "target_cpu_pct", "target_ram_mib", "service_cpu_pct_one_core", "service_ram_mib", "loadgen_cpu_pct", "loadgen_ram_mib", "delta_cpu_pp", "delta_ram_mib", "blocker_minus_logger_cpu_pp", "blocker_minus_logger_ram_mib", "unique_ipv4", "ban_rules_at_end", "connections_attempted", "connections_completed", "command_denials", "reconnect_source", "reconnect_connected", "reconnect_control_connected"})
 	for _, row := range rows {
 		t := row.Trial
 		values := []string{strconv.Itoa(row.ID), t.Profile, t.Mode, t.Load, strconv.Itoa(t.Repetition), row.Status.State, row.Status.Reason}
@@ -214,6 +216,11 @@ func summaryCSV(dir string, rows []reportRow) error {
 		values = append(values, target...)
 		values = append(values, generator...)
 		values = append(values, number(row.DeltaCPU), number(row.DeltaRAM), number(row.ModeCPU), number(row.ModeRAM), strconv.Itoa(row.Unique), strconv.Itoa(row.BanRules), strconv.Itoa(row.Attempts), strconv.Itoa(row.Connected), strconv.Itoa(row.Denied))
+		if reconnect := row.Reconnect; reconnect != nil {
+			values = append(values, reconnect.Source, strconv.FormatBool(reconnect.Connected), strconv.FormatBool(reconnect.ControlConnected))
+		} else {
+			values = append(values, "", "", "")
+		}
 		_ = writer.Write(values)
 	}
 	writer.Flush()
@@ -241,17 +248,20 @@ meter {display:block; width:7rem} .scroll {overflow:auto} code {overflow-wrap:an
 <div class="scroll"><table>
 <thead><tr><th data-i="Run">Run</th><th data-i="Profile">Profile</th><th data-i="Mode">Mode</th><th data-i="Load">Load</th><th data-i="Status">Status</th>
 <th data-i="Target CPU %">Target CPU %</th><th data-i="Target RAM MiB">Target RAM MiB</th><th data-i="Agent CPU %">Agent CPU %</th><th data-i="Agent RAM MiB">Agent RAM MiB</th>
-<th data-i="Unique IPv4">Unique IPv4</th><th data-i="Ban rules">Ban rules</th><th>Δ CPU pp</th><th>Δ RAM MiB</th></tr></thead>
+<th data-i="Unique IPv4">Unique IPv4</th><th data-i="Ban rules">Ban rules</th><th data-i="TCP reconnect">TCP reconnect</th><th data-i="Control connection">Control connection</th><th>Δ CPU pp</th><th>Δ RAM MiB</th></tr></thead>
 <tbody>{{range .Rows}}<tr data-mode="{{.Trial.Mode}}">
 <td>{{.ID}}</td><td>{{.Trial.Profile}}</td><td>{{.Trial.Mode}}</td><td>{{.Trial.Load}}</td><td title="{{.Status.Reason}}">{{.Status.State}}</td>
 {{with .Target}}<td>{{printf "%.2f" .CPU}} <meter min="0" max="100" value="{{bar .CPU}}"></meter></td><td>{{printf "%.2f" .RAM}}</td><td>{{number .ServiceCPU}}</td><td>{{number .ServiceRAM}}</td>{{else}}<td></td><td></td><td></td><td></td>{{end}}
-<td>{{.Unique}}</td><td>{{.BanRules}}</td><td>{{number .DeltaCPU}}</td><td>{{number .DeltaRAM}}</td></tr>{{end}}</tbody></table></div>
+<td>{{.Unique}}</td><td>{{.BanRules}}</td>
+<td>{{with .Reconnect}}<code>{{.Source}}</code> {{if .Connected}}<span data-i="Connected">Connected</span>{{else}}<span data-i="No connection">No connection</span>{{end}}{{end}}</td>
+<td>{{with .Reconnect}}{{if .ControlConnected}}<span data-i="Connected">Connected</span>{{else}}<span data-i="No connection">No connection</span>{{end}}{{end}}</td>
+<td>{{number .DeltaCPU}}</td><td>{{number .DeltaRAM}}</td></tr>{{end}}</tbody></table></div>
 <script>
 const terms = {
-  ru: ["Язык","Режим","Все","Скачать CSV","Прогон","Профиль","Нагрузка","Статус","CPU цели, %","RAM цели, МиБ","CPU агента, %","RAM агента, МиБ","Уникальные IPv4","Правила блокировки","Ревизия агента","Недоступна","Ревизия в матрице"],
-  "zh-CN": ["语言","模式","全部","下载 CSV","运行","配置","负载","状态","目标 CPU %","目标内存 MiB","代理 CPU %","代理内存 MiB","不同 IPv4","封禁规则","代理版本","不可用","矩阵基准版本"]
+  ru: ["Язык","Режим","Все","Скачать CSV","Прогон","Профиль","Нагрузка","Статус","CPU цели, %","RAM цели, МиБ","CPU агента, %","RAM агента, МиБ","Уникальные IPv4","Правила блокировки","Ревизия агента","Недоступна","Ревизия в матрице","Повтор TCP","Контрольное соединение","Подключено","Без соединения"],
+  "zh-CN": ["语言","模式","全部","下载 CSV","运行","配置","负载","状态","目标 CPU %","目标内存 MiB","代理 CPU %","代理内存 MiB","不同 IPv4","封禁规则","代理版本","不可用","矩阵基准版本","TCP 重连","对照连接","已连接","未连接"]
 };
-const keys = ["Language","Mode","All","Download CSV","Run","Profile","Load","Status","Target CPU %","Target RAM MiB","Agent CPU %","Agent RAM MiB","Unique IPv4","Ban rules","Agent revision","Unavailable","Matrix baseline"];
+const keys = ["Language","Mode","All","Download CSV","Run","Profile","Load","Status","Target CPU %","Target RAM MiB","Agent CPU %","Agent RAM MiB","Unique IPv4","Ban rules","Agent revision","Unavailable","Matrix baseline","TCP reconnect","Control connection","Connected","No connection"];
 document.querySelector("#lang").addEventListener("change", ({target}) => {
   document.documentElement.lang = target.value;
   for (const cell of document.querySelectorAll("[data-i]")) {

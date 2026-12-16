@@ -20,7 +20,7 @@ if (( ${#suites[@]} == 0 )); then
 fi
 for suite in "${suites[@]}"; do
     case "$suite" in
-        smoke|ip-1000|quick|reference) ;;
+        smoke|ip-1000|quick|monitors|reference) ;;
         *) printf 'Unknown suite: %s\n' "$suite" >&2; exit 2 ;;
     esac
 done

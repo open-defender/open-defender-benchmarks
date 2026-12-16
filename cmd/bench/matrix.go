@@ -25,6 +25,7 @@ type suite struct {
 	Repetitions           int
 	Measure               int  `json:"measure_seconds"`
 	CheckPopulation       bool `json:"check_population_during_measurement"`
+	CheckReconnect        bool `json:"check_reconnect"`
 }
 
 type matrix struct {
@@ -56,6 +57,7 @@ type trial struct {
 	Seed                int64
 	Measure             int
 	CheckPopulation     bool
+	CheckReconnect      bool `json:",omitempty"`
 }
 
 func readMatrix(path string) (matrix, error) {
@@ -127,6 +129,9 @@ func (m matrix) plan(name string) ([]trial, error) {
 				return nil, fmt.Errorf("invalid workload %q", load)
 			}
 			check := w.Active && s.CheckPopulation
+			if s.CheckReconnect && (!w.Active || w.Marked == 0 || m.Timing["drain"] < 5) {
+				return nil, fmt.Errorf("reconnect check requires marked traffic and at least five seconds of drain time")
+			}
 			if check && seconds*m.Rates["test_connections"] < m.Population.Count {
 				return nil, fmt.Errorf("%s has too few scheduled connection attempts", load)
 			}
@@ -161,7 +166,7 @@ func (m matrix) plan(name string) ([]trial, error) {
 					if (mode == "" && !unmodeled) || (mode != "" && (unmodeled || mode != "logger" && mode != "blocker")) {
 						return nil, fmt.Errorf("invalid mode %q for %s", mode, id)
 					}
-					block = append(block, trial{id, mode, load, monitors, repetition, seed, seconds, check})
+					block = append(block, trial{id, mode, load, monitors, repetition, seed, seconds, check, s.CheckReconnect})
 				}
 			}
 			rng.Shuffle(len(block), func(i, j int) { block[i], block[j] = block[j], block[i] })

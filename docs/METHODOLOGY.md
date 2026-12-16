@@ -87,6 +87,8 @@ The [command controller](https://github.com/open-defender/open-defender/blob/622
 
 `quick` measures each variant once. At `medium`, it covers all profiles. At the other four load levels, it compares `off`, `all/logger` and `all/blocker`.
 
+After measurement, `ip-1000` checks a new TCP connection to the neutral port from the last marked IP and a control connection from the generator's service IP. Both connections run during drain. In `blocker`, the reconnect must fail and the corresponding firewall rule must record packets. In `off` and `logger`, both connections must succeed. The report includes the source IP and both outcomes.
+
 Allow extra time for provisioning, restoration and export. The `ip-1000` suite runs `off`, `network/logger`, `network/blocker`, `all/logger` and `all/blocker` at `medium`. Each run takes 19 minutes across all phases. Single-repetition suites validate the environment and cannot establish regressions.
 
 ## 4. Required metrics

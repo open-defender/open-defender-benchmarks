@@ -22,7 +22,7 @@ func TestGuestReadsMarkedPercentFromRunnerSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := guestSettings{
-		Trial:   trial{Seed: 1, Measure: 1},
+		Trial:   trial{Seed: 1, Measure: 1, CheckReconnect: true},
 		Load:    m.Loads["medium"],
 		Rates:   m.Rates,
 		Timing:  map[string]int{"warmup": 1},
@@ -39,9 +39,14 @@ import sys
 
 generate = runpy.run_path(sys.argv[1])["generate"]
 batches = []
+connections = []
+def probe(address, marked, *, handshake_only=False):
+    connections.append((address, marked, handshake_only))
+    return True
+
 generate.__globals__.update(
     collect=lambda *args: None,
-    probe=lambda *args: True,
+    probe=probe,
     send=batches.append,
     wait_until=lambda deadline: None,
 )
@@ -50,6 +55,10 @@ assert counts["Attempts"] == counts["Connected"] == 10, counts
 assert len(batches) == 2, len(batches)
 assert sum(batches[0]["execute"]) == 0, batches[0]["execute"]
 assert sum(batches[1]["execute"]) == 1, batches[1]["execute"]
+marked_sources = [address for address, marked, handshake in connections if marked]
+assert len(marked_sources) == 1, marked_sources
+assert connections[-2:] == [(marked_sources[0], False, True), ("172.30.0.3", False, True)], connections
+assert counts["Reconnect"]["Source"] == marked_sources[0], counts
 `
 	cmd := exec.Command(python, "-c", code, filepath.Join("..", "..", "infra", "guest.py"))
 	cmd.Stdin = bytes.NewReader(input)

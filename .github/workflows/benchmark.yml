@@ -6,7 +6,7 @@ on:
       suite:
         description: Benchmark suite
         type: choice
-        options: [smoke, ip-1000, quick, reference]
+        options: [smoke, ip-1000, quick, monitors, reference]
         default: smoke
   schedule:
     - cron: '0 3 * * 1'

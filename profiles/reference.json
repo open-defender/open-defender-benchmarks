@@ -57,11 +57,19 @@
       "measure_seconds": 30
     },
     "ip-1000": {
+      "check_reconnect": true,
       "check_population_during_measurement": true,
       "configurations": ["off", "network", "all"],
       "loads": ["medium"],
       "repetitions": 1,
       "measure_seconds": 900
+    },
+    "monitors": {
+      "check_population_during_measurement": false,
+      "configurations": ["off", "ssh", "web-recon", "web-brute", "database", "resource", "network", "command", "web", "logs", "ebpf", "all"],
+      "loads": ["medium"],
+      "repetitions": 1,
+      "measure_seconds": 60
     },
     "quick": {
       "check_population_during_measurement": false,

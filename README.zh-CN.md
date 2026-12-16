@@ -20,6 +20,16 @@ go run ./cmd/bench run --suite smoke --agent PATH_TO_BINARY --agent-sha256 HEX_D
 
 常规顺序为 `smoke`、`ip-1000` 和 `quick`。44 次运行的各阶段共需 4 小时 47 分 30 秒，另计虚拟机和构件操作。需要完整矩阵时，请显式运行 `reference`。
 
+`monitors` 套件在中等负载下分别测试各监控模块及组合的受支持模式，并包含 `off` 对照。共 22 次运行，各阶段至少需要 1 小时 50 分钟，另计虚拟机操作。每种配置运行一次。这些比较也包含在 `quick` 中。
+
+使用 Python 3 从保存的汇总生成图表：
+
+```text
+python scripts/plot-summary.py results/<run-id>/summary.csv
+```
+
+打开该套件目录中的 `summary-charts/index.html`。图表展示各次运行和中位数，包括代理 CPU、内存以及目标虚拟机相对对照组的变化。各单模块结果包含代理的公共开销，不能直接相加。
+
 可通过控制台或 `results/<run-id>/run.log` 查看进度。日志记录虚拟机准备步骤、运行编号与结果，以及按 UTC 表示的计划测量时段。每隔 30 秒输出一次 `WAIT`，显示仍在执行的命令及其耗时。
 
 [启动脚本](scripts/)会计算代理文件的校验和，并依次运行选定的套件。未指定套件时，按常规顺序运行。从仓库根目录执行以下任一命令即可运行单个套件。
