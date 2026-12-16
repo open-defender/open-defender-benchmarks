@@ -41,6 +41,7 @@ func TestDefaultSuitePlans(t *testing.T) {
 		{"smoke", 5, 30, false},
 		{"ip-1000", 5, 900, true},
 		{"quick", 34, 60, false},
+		{"firewall", 5, 180, false},
 		{"reference", 550, 180, true},
 	} {
 		t.Run(suite.name, func(t *testing.T) {
@@ -55,7 +56,7 @@ func TestDefaultSuitePlans(t *testing.T) {
 				if trial.Measure != suite.measure || trial.CheckPopulation != (suite.population && m.Loads[trial.Load].Active) {
 					t.Fatalf("unexpected trial settings: %+v", trial)
 				}
-				if trial.CheckReconnect != (suite.name == "ip-1000") {
+				if trial.CheckReconnect != (suite.name == "ip-1000" || suite.name == "firewall") {
 					t.Fatalf("unexpected reconnect configuration: %+v", trial)
 				}
 			}

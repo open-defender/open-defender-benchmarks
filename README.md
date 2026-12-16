@@ -22,6 +22,8 @@ The usual sequence is `smoke`, `ip-1000`, then `quick`. It budgets 4 h 47 min 30
 
 The `monitors` suite runs each monitor and group in both supported modes at medium load, alongside an `off` control. It contains 22 trials and takes at least 1 h 50 min plus VM operations. It uses one repetition, so repeat the suite to study variation. The `quick` suite also contains these comparisons.
 
+The `firewall` suite compares `iptables` and `xdp` in blocker mode for the network monitor and all monitors, with an `off` control. Five trials take 35 minutes of scheduled phases plus VM operations. It verifies a repeat connection, and for XDP records the attached interface and ban database entry. Use a binary built from an Open Defender revision that supports XDP. Check the recorded interface details for native or generic attachment before comparing results.
+
 Generate charts from any saved summary with Python 3:
 
 ```text

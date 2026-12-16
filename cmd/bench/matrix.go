@@ -12,6 +12,7 @@ type profile struct {
 	Service           string
 	Monitors, Include []string
 	Modes             []*string
+	FirewallEngine    string `json:"firewall_engine"`
 }
 
 type workload struct {
@@ -57,7 +58,8 @@ type trial struct {
 	Seed                int64
 	Measure             int
 	CheckPopulation     bool
-	CheckReconnect      bool `json:",omitempty"`
+	CheckReconnect      bool   `json:",omitempty"`
+	FirewallEngine      string `json:",omitempty"`
 }
 
 func readMatrix(path string) (matrix, error) {
@@ -147,6 +149,9 @@ func (m matrix) plan(name string) ([]trial, error) {
 					return nil, err
 				}
 				p := m.Configurations[id]
+				if p.FirewallEngine != "" && p.FirewallEngine != "iptables" && p.FirewallEngine != "xdp" {
+					return nil, fmt.Errorf("invalid firewall engine %q", p.FirewallEngine)
+				}
 				modes := m.Modes
 				if p.Modes != nil {
 					modes = nil
@@ -166,7 +171,7 @@ func (m matrix) plan(name string) ([]trial, error) {
 					if (mode == "" && !unmodeled) || (mode != "" && (unmodeled || mode != "logger" && mode != "blocker")) {
 						return nil, fmt.Errorf("invalid mode %q for %s", mode, id)
 					}
-					block = append(block, trial{id, mode, load, monitors, repetition, seed, seconds, check, s.CheckReconnect})
+					block = append(block, trial{id, mode, load, monitors, repetition, seed, seconds, check, s.CheckReconnect, p.FirewallEngine})
 				}
 			}
 			rng.Shuffle(len(block), func(i, j int) { block[i], block[j] = block[j], block[i] })

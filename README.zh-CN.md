@@ -22,6 +22,8 @@ go run ./cmd/bench run --suite smoke --agent PATH_TO_BINARY --agent-sha256 HEX_D
 
 `monitors` 套件在中等负载下分别测试各监控模块及组合的受支持模式，并包含 `off` 对照。共 22 次运行，各阶段至少需要 1 小时 50 分钟，另计虚拟机操作。每种配置运行一次。这些比较也包含在 `quick` 中。
 
+`firewall` 套件在阻断模式下比较网络模块和全部模块的 `iptables` 与 `xdp`，并包含 `off` 对照。五次运行的阶段共需 35 分钟，另计虚拟机操作。测试验证重复连接，并记录 XDP 接口及封禁数据库记录。需要支持 XDP 的 Open Defender 二进制文件。比较结果前请检查实际使用的是 native 还是 generic 模式。
+
 使用 Python 3 从保存的汇总生成图表：
 
 ```text

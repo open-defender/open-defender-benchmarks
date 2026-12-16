@@ -14,6 +14,7 @@ import shlex
 import signal
 import socket
 import socketserver
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -44,6 +45,23 @@ def iface(address):
 
 def sources(count):
     return [str(ipaddress.IPv4Address("172.30.1.1") + i) for i in range(count)]
+
+
+def scheduled_addresses(settings):
+    rng = random.Random(settings["Trial"]["Seed"])
+    addresses = sources(settings["Sources"])
+    rng.shuffle(addresses)
+    return addresses, rng.randrange(2048)
+
+
+def last_marked_source(settings):
+    addresses, _ = scheduled_addresses(settings)
+    rate = settings["Rates"]["test_connections"]
+    marked = settings["Load"]["marked_percent"]
+    for index in range(settings["Trial"]["Measure"] * rate - 1, -1, -1):
+        if index * marked % 100 < marked:
+            return addresses[index % len(addresses)]
+    return None
 
 
 def setup(role, count):
@@ -225,6 +243,14 @@ def target(settings, start, epoch):
     rules = command("iptables", "-S", "INPUT").splitlines()
     counts["BanRules"] = sum("-j DROP" in line or "-j REJECT" in line for line in rules)
     (ROOT / "firewall.txt").write_text(command("iptables", "-L", "INPUT", "-n", "-v", "-x") + "\n")
+    if trial.get("FirewallEngine") == "xdp":
+        source = last_marked_source(settings)
+        link_info = json.loads(command("ip", "-j", "-details", "link", "show", "dev", iface(TARGET)))[0]
+        with sqlite3.connect("file:/var/open-defender/blocked.db?mode=ro", uri=True) as db:
+            banned = db.execute("SELECT COUNT(*) FROM bans WHERE ip = ?", (source,)).fetchone()[0] > 0
+        evidence = {"Source": source, "Banned": banned, "Attached": bool(link_info.get("xdp")),
+                    "Interface": link_info}
+        (ROOT / "xdp-evidence.json").write_text(json.dumps(evidence) + "\n")
     return counts
 
 
@@ -271,10 +297,7 @@ def send(body):
 def generate(settings, start):
     trial, timing, load = settings["Trial"], settings["Timing"], settings["Load"]
     marked_percent = load["marked_percent"]
-    rng = random.Random(trial["Seed"])
-    addresses = sources(settings["Sources"])
-    rng.shuffle(addresses)
-    offset = rng.randrange(2048)
+    addresses, offset = scheduled_addresses(settings)
     counts = {"Attempts": 0, "Connected": 0, "Errors": 0}
     last_marked_address = None
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as collector, \

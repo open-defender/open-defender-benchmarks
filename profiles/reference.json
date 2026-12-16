@@ -25,7 +25,11 @@
     "web": { "include": ["web-recon", "web-brute"] },
     "logs": { "include": ["ssh", "web", "database"] },
     "ebpf": { "include": ["network", "command"] },
-    "all": { "include": ["logs", "resource", "ebpf"] }
+    "all": { "include": ["logs", "resource", "ebpf"] },
+    "network-iptables": { "include": ["network"], "modes": ["blocker"], "firewall_engine": "iptables" },
+    "network-xdp": { "include": ["network"], "modes": ["blocker"], "firewall_engine": "xdp" },
+    "all-iptables": { "include": ["all"], "modes": ["blocker"], "firewall_engine": "iptables" },
+    "all-xdp": { "include": ["all"], "modes": ["blocker"], "firewall_engine": "xdp" }
   },
   "active_rates_per_second": {
     "auth_lines": 250,
@@ -63,6 +67,14 @@
       "loads": ["medium"],
       "repetitions": 1,
       "measure_seconds": 900
+    },
+    "firewall": {
+      "check_reconnect": true,
+      "check_population_during_measurement": false,
+      "configurations": ["off", "network-iptables", "network-xdp", "all-iptables", "all-xdp"],
+      "loads": ["medium"],
+      "repetitions": 1,
+      "measure_seconds": 180
     },
     "monitors": {
       "check_population_during_measurement": false,

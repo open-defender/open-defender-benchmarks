@@ -38,3 +38,24 @@ func TestReconnectRequiresMatchingFirewallEvidence(t *testing.T) {
 		t.Fatalf("unreachable control yielded %v, %v", got, err)
 	}
 }
+
+func TestXDPReconnectRequiresAttachmentAndBan(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "xdp-evidence.json")
+	trial := trial{Mode: "blocker", FirewallEngine: "xdp", Monitors: []string{"ebpf_monitors.network_antirecon"}}
+	result := &reconnect{Source: "172.30.1.20", ControlConnected: true}
+	for _, test := range []struct{ evidence, want string }{
+		{`{"Source":"172.30.1.20","Attached":true,"Banned":true}`, "valid"},
+		{`{"Source":"172.30.1.20","Attached":false,"Banned":true}`, "invalid"},
+		{`{"Source":"172.30.1.21","Attached":true,"Banned":true}`, "invalid"},
+		{`{"Source":"172.30.1.20","Attached":true,"Banned":false}`, "invalid"},
+	} {
+		if err := os.WriteFile(path, []byte(test.evidence), 0644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := checkReconnect(dir, trial, result)
+		if err != nil || got.State != test.want {
+			t.Fatalf("%s: %v, %v", test.evidence, got, err)
+		}
+	}
+}

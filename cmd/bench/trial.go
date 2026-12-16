@@ -20,9 +20,13 @@ type guestSettings struct {
 }
 
 func agentConfig(t trial) map[string]any {
+	firewall := t.FirewallEngine
+	if firewall == "" {
+		firewall = "iptables"
+	}
 	config := map[string]any{
 		"blocked_ips_database": "/var/open-defender/blocked.db",
-		"firewall_engine":      "iptables", "firewall_chains": []string{"INPUT"},
+		"firewall_engine":      firewall, "firewall_chains": []string{"INPUT"},
 		"ip_whitelist": []string{"127.0.0.1", "172.30.0.3"},
 		"exporter":     map[string]bool{"enabled": false},
 	}
@@ -136,6 +140,9 @@ func (e environment) runTrial(parent context.Context, m matrix, t trial, path st
 	for _, name := range []string{"ingress.txt", "firewall.txt"} {
 		collectErr = errors.Join(collectErr, e.capture(captureCtx, "target", "sudo cat /opt/odbench/"+name, filepath.Join(path, name)))
 	}
+	if t.FirewallEngine == "xdp" {
+		collectErr = errors.Join(collectErr, e.capture(captureCtx, "target", "sudo cat /opt/odbench/xdp-evidence.json", filepath.Join(path, "xdp-evidence.json")))
+	}
 	if err := errors.Join(runErr, collectErr); err != nil {
 		return status{}, err
 	}
@@ -162,6 +169,19 @@ func checkReconnect(path string, t trial, result *reconnect) (status, error) {
 		return status{"failed", fmt.Sprintf("unexpected reconnect outcome from %s (connected=%t)", result.Source, result.Connected)}, nil
 	}
 	if expectBlock {
+		if t.FirewallEngine == "xdp" {
+			var evidence struct {
+				Attached, Banned bool
+				Source           string
+			}
+			if err := readJSON(filepath.Join(path, "xdp-evidence.json"), &evidence); err != nil {
+				return status{}, err
+			}
+			if !evidence.Attached || !evidence.Banned || evidence.Source != result.Source {
+				return status{"invalid", "XDP attachment or source ban was not confirmed"}, nil
+			}
+			return status{"valid", ""}, nil
+		}
 		data, err := os.ReadFile(filepath.Join(path, "firewall.txt"))
 		if err != nil {
 			return status{}, err
