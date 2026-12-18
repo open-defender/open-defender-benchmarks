@@ -140,7 +140,7 @@ func (e environment) runTrial(parent context.Context, m matrix, t trial, path st
 	for _, name := range []string{"ingress.txt", "firewall.txt"} {
 		collectErr = errors.Join(collectErr, e.capture(captureCtx, "target", "sudo cat /opt/odbench/"+name, filepath.Join(path, name)))
 	}
-	if t.FirewallEngine == "xdp" {
+	if t.FirewallEngine == "xdp" && t.Profile != "off" {
 		collectErr = errors.Join(collectErr, e.capture(captureCtx, "target", "sudo cat /opt/odbench/xdp-evidence.json", filepath.Join(path, "xdp-evidence.json")))
 	}
 	if err := errors.Join(runErr, collectErr); err != nil {
@@ -223,6 +223,15 @@ func assess(path string, m matrix, t trial) (status, error) {
 	}
 	if t.Profile != "off" && (!receiver.Active || receiver.Restarts > 0) {
 		return status{"failed", "agent exited or restarted"}, nil
+	}
+	if t.FirewallEngine == "xdp" && t.Profile != "off" {
+		var evidence struct{ Attached bool }
+		if err := readJSON(filepath.Join(path, "xdp-evidence.json"), &evidence); err != nil {
+			return status{}, err
+		}
+		if !evidence.Attached {
+			return status{"unsupported", "XDP attachment on the test interface was not confirmed"}, nil
+		}
 	}
 	if t.CheckPopulation && receiver.Unique < m.Population.Count {
 		return status{"invalid", fmt.Sprintf("target observed %d/%d network sources", receiver.Unique, m.Population.Count)}, nil

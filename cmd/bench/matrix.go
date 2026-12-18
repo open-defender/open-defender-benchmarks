@@ -41,8 +41,9 @@ type matrix struct {
 	Rates    map[string]int `json:"active_rates_per_second"`
 	Timing   map[string]int `json:"timing_seconds"`
 	Defaults struct {
-		LogEngine string `json:"log_engine"`
-		Exporter  bool   `json:"exporter_enabled"`
+		LogEngine      string `json:"log_engine"`
+		Exporter       bool   `json:"exporter_enabled"`
+		FirewallEngine string `json:"firewall_engine"`
 	} `json:"agent_defaults"`
 	Configurations map[string]profile
 	Loads          map[string]workload
@@ -117,6 +118,9 @@ func (m matrix) plan(name string) ([]trial, error) {
 	if m.Defaults.LogEngine != "syslog" || m.Defaults.Exporter {
 		return nil, fmt.Errorf("this runner supports syslog with the exporter disabled")
 	}
+	if m.Defaults.FirewallEngine != "" && m.Defaults.FirewallEngine != "iptables" && m.Defaults.FirewallEngine != "xdp" {
+		return nil, fmt.Errorf("invalid default firewall engine %q", m.Defaults.FirewallEngine)
+	}
 	for _, key := range []string{"auth_lines", "web_lines", "database_lines", "test_connections", "test_executions"} {
 		if m.Rates[key] < 1 {
 			return nil, fmt.Errorf("invalid rate %q", key)
@@ -149,6 +153,9 @@ func (m matrix) plan(name string) ([]trial, error) {
 					return nil, err
 				}
 				p := m.Configurations[id]
+				if p.FirewallEngine == "" {
+					p.FirewallEngine = m.Defaults.FirewallEngine
+				}
 				if p.FirewallEngine != "" && p.FirewallEngine != "iptables" && p.FirewallEngine != "xdp" {
 					return nil, fmt.Errorf("invalid firewall engine %q", p.FirewallEngine)
 				}

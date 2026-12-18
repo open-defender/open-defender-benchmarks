@@ -59,8 +59,48 @@ func TestDefaultSuitePlans(t *testing.T) {
 				if trial.CheckReconnect != (suite.name == "ip-1000" || suite.name == "firewall") {
 					t.Fatalf("unexpected reconnect configuration: %+v", trial)
 				}
+				if suite.name != "firewall" && trial.FirewallEngine != "xdp" {
+					t.Fatalf("default suite must use XDP: %+v", trial)
+				}
 			}
 		})
+	}
+}
+
+func TestLegacyMatrixKeepsIPTables(t *testing.T) {
+	m, err := readMatrix(filepath.Join("..", "..", "profiles", "reference.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Defaults.FirewallEngine = ""
+	plan, err := m.plan("smoke")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, trial := range plan {
+		if trial.FirewallEngine != "" || agentConfig(trial)["firewall_engine"] != "iptables" {
+			t.Fatalf("legacy archive changed: %+v", trial)
+		}
+	}
+}
+
+func TestFirewallSuiteOverridesDefault(t *testing.T) {
+	m, err := readMatrix(filepath.Join("..", "..", "profiles", "reference.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := m.plan("firewall")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, trial := range plan {
+		want := "xdp"
+		if trial.Profile == "network-iptables" || trial.Profile == "all-iptables" {
+			want = "iptables"
+		}
+		if trial.FirewallEngine != want || agentConfig(trial)["firewall_engine"] != want {
+			t.Fatalf("unexpected firewall for %+v", trial)
+		}
 	}
 }
 

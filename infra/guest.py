@@ -243,11 +243,13 @@ def target(settings, start, epoch):
     rules = command("iptables", "-S", "INPUT").splitlines()
     counts["BanRules"] = sum("-j DROP" in line or "-j REJECT" in line for line in rules)
     (ROOT / "firewall.txt").write_text(command("iptables", "-L", "INPUT", "-n", "-v", "-x") + "\n")
-    if trial.get("FirewallEngine") == "xdp":
+    if trial.get("FirewallEngine") == "xdp" and service:
         source = last_marked_source(settings)
         link_info = json.loads(command("ip", "-j", "-details", "link", "show", "dev", iface(TARGET)))[0]
-        with sqlite3.connect("file:/var/open-defender/blocked.db?mode=ro", uri=True) as db:
-            banned = db.execute("SELECT COUNT(*) FROM bans WHERE ip = ?", (source,)).fetchone()[0] > 0
+        banned = False
+        if source is not None and trial["Mode"] == "blocker":
+            with sqlite3.connect("file:/var/open-defender/blocked.db?mode=ro", uri=True) as db:
+                banned = db.execute("SELECT COUNT(*) FROM bans WHERE ip = ?", (source,)).fetchone()[0] > 0
         evidence = {"Source": source, "Banned": banned, "Attached": bool(link_info.get("xdp")),
                     "Interface": link_info}
         (ROOT / "xdp-evidence.json").write_text(json.dumps(evidence) + "\n")

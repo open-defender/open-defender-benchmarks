@@ -108,35 +108,48 @@ func report(dir string) error {
 	if err := readJSON(filepath.Join(dir, "manifest.json"), &m); err != nil {
 		return err
 	}
+	workers := m.Workers
+	if workers < 1 {
+		workers = 1
+	}
 	rows := make([]reportRow, 0, len(m.Trials))
 	baseline := map[[2]string]*measurement{}
 	logger := map[[3]string]*measurement{}
 	for i, t := range m.Trials {
 		row := reportRow{ID: i + 1, Trial: t, Status: status{"pending", ""}}
-		path := filepath.Join(dir, "runs", fmt.Sprintf("%03d", i+1))
-		entries, err := os.ReadDir(path)
-		if err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		for j := len(entries) - 1; j >= 0; j-- {
-			attempt := filepath.Join(path, entries[j].Name())
-			if readJSON(filepath.Join(attempt, "status.json"), &row.Status) != nil {
-				continue
+		for w := 1; w <= workers; w++ {
+			root := dir
+			if workers > 1 {
+				root = filepath.Join(dir, "workers", fmt.Sprintf("%02d", w))
 			}
-			for vm, dest := range map[string]**measurement{"target": &row.Target, "loadgen": &row.Generator} {
-				if series, err := metrics(filepath.Join(attempt, vm+"-metrics.csv")); err == nil {
-					if value, ok := summarize(series); ok {
-						*dest = &value
+			path := filepath.Join(root, "runs", fmt.Sprintf("%03d", i+1))
+			entries, err := os.ReadDir(path)
+			if err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			for j := len(entries) - 1; j >= 0; j-- {
+				attempt := filepath.Join(path, entries[j].Name())
+				if readJSON(filepath.Join(attempt, "status.json"), &row.Status) != nil {
+					continue
+				}
+				for vm, dest := range map[string]**measurement{"target": &row.Target, "loadgen": &row.Generator} {
+					if series, err := metrics(filepath.Join(attempt, vm+"-metrics.csv")); err == nil {
+						if value, ok := summarize(series); ok {
+							*dest = &value
+						}
 					}
 				}
+				var target, sender counts
+				_ = readJSON(filepath.Join(attempt, "target-workload.json"), &target)
+				_ = readJSON(filepath.Join(attempt, "loadgen-workload.json"), &sender)
+				row.Unique, row.BanRules, row.Denied = target.Unique, target.BanRules, target.Denied
+				row.Attempts, row.Connected = sender.Attempts, sender.Connected
+				row.Reconnect = sender.Reconnect
+				break
 			}
-			var target, sender counts
-			_ = readJSON(filepath.Join(attempt, "target-workload.json"), &target)
-			_ = readJSON(filepath.Join(attempt, "loadgen-workload.json"), &sender)
-			row.Unique, row.BanRules, row.Denied = target.Unique, target.BanRules, target.Denied
-			row.Attempts, row.Connected = sender.Attempts, sender.Connected
-			row.Reconnect = sender.Reconnect
-			break
+			if row.Status.State != "pending" {
+				break
+			}
 		}
 		if row.Status.State == "valid" && row.Target != nil {
 			rep := strconv.Itoa(t.Repetition)

@@ -10,6 +10,7 @@
     "log_observation": "synthetic_records"
   },
   "agent_defaults": {
+    "firewall_engine": "xdp",
     "log_engine": "syslog",
     "exporter_enabled": false
   },

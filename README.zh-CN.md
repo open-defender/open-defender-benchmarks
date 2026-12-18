@@ -6,6 +6,8 @@
 
 运行器和离线报告已可用于试运行。两台虚拟机上的实际测量仍需在配备 VirtualBox 的宿主机上验证。
 
+新运行默认使用 `firewall_engine: xdp`，需要支持 XDP 的 Open Defender 二进制文件。`firewall` 套件单独比较 XDP 和 iptables。
+
 ## 开始试运行
 
 安装 Go 1.24 或更新版本、Vagrant 和 VirtualBox。将 `vagrant` 和 `VBoxManage` 加入 PATH，并启用硬件虚拟化。使用支持 cgroup v2 和 BTF 且版本固定的 Linux amd64 Vagrant 镜像。根据矩阵指定的代码版本准备 Linux amd64 Open Defender 可执行文件并计算其 SHA-256。

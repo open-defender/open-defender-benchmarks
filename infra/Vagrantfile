@@ -14,7 +14,7 @@ Vagrant.configure("2") do |config|
       guest.vm.network "forwarded_port", id: "ssh", guest: 22, host: ssh_port,
                        host_ip: "127.0.0.1", auto_correct: true
       guest.vm.network "private_network", ip: address, netmask: "255.255.224.0",
-                       virtualbox__intnet: "odbench-#{ENV.fetch("BENCH_RUN_ID")}"
+                       virtualbox__intnet: "odbench-#{ENV.fetch("BENCH_RUN_ID")}#{ENV.fetch("BENCH_WORKER", "")}"
       guest.vm.provider "virtualbox" do |provider|
         provider.cpus = Integer(ENV.fetch("BENCH_VM_CPUS", "2"))
         provider.memory = memory

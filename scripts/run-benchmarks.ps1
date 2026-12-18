@@ -11,7 +11,9 @@ param(
     [string]$Box = 'bento/ubuntu-24.04',
     [string]$BoxVersion = '202510.26.0',
     [ValidateSet(1, 2)]
-    [int]$VmCpus = 1
+    [int]$VmCpus = 1,
+    [ValidateRange(1, 32)]
+    [int]$Workers = 1
 )
 
 Set-StrictMode -Version Latest
@@ -63,6 +65,7 @@ try {
     $env:GOTOOLCHAIN = 'local'
     $env:GOPROXY = 'off'
     Write-Host "vCPUs per VM: $VmCpus"
+    Write-Host "Parallel workers: $Workers"
 
     Push-Location -LiteralPath $repoRoot
     try {
@@ -80,7 +83,8 @@ try {
                 '--agent', $agent,
                 '--agent-sha256', $sha256,
                 '--box', $Box,
-                '--box-version', $BoxVersion
+                '--box-version', $BoxVersion,
+                '--workers', [string]$Workers
             )
             & go.exe @benchArguments
             if ($LASTEXITCODE -ne 0) {

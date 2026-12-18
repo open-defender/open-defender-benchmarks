@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,6 +28,7 @@ type manifest struct {
 	HostOS, HostArch                                      string
 	LogicalCPUs                                           int
 	VMCPUs                                                int
+	Workers                                               int
 	AgentRevision                                         string
 	Trials                                                []trial
 }
@@ -35,6 +37,7 @@ type environment struct {
 	dir      string
 	manifest manifest
 	progress *log.Logger
+	worker   string
 }
 
 func writeJSON(path string, value any) error {
@@ -100,7 +103,10 @@ func verifyAgent(path, digest string) error {
 	return nil
 }
 
-func prepare(ctx context.Context, profile, suite, agent, digest, box, version string) error {
+func prepare(ctx context.Context, profile, suite, agent, digest, box, version string, workers int) error {
+	if workers < 1 {
+		return fmt.Errorf("--workers must be at least 1")
+	}
 	vmCPUs := 2
 	if configured := os.Getenv("BENCH_VM_CPUS"); configured != "" {
 		var err error
@@ -145,7 +151,7 @@ func prepare(ctx context.Context, profile, suite, agent, digest, box, version st
 	metadata := manifest{
 		Suite: suite, Box: box, BoxVersion: version, SHA256: digest, Revision: m.Revision,
 		Methodology: m.Methodology, Started: start, HostOS: runtime.GOOS, HostArch: runtime.GOARCH,
-		LogicalCPUs: runtime.NumCPU(), VMCPUs: vmCPUs, Trials: plan,
+		LogicalCPUs: runtime.NumCPU(), VMCPUs: vmCPUs, Workers: workers, Trials: plan,
 	}
 	if info, err := buildinfo.ReadFile(agent); err == nil {
 		for _, setting := range info.Settings {
@@ -159,7 +165,7 @@ func prepare(ctx context.Context, profile, suite, agent, digest, box, version st
 		return err
 	}
 	fmt.Println(dir)
-	return execute(ctx, dir)
+	return execute(ctx, dir, workers)
 }
 
 func (e environment) command(ctx context.Context, args ...string) *exec.Cmd {
@@ -173,6 +179,9 @@ func (e environment) command(ctx context.Context, args ...string) *exec.Cmd {
 		vmCPUs = 2 // Older archives used two vCPUs.
 	}
 	cmd.Env = append(cmd.Env, "BENCH_VM_CPUS="+strconv.Itoa(vmCPUs))
+	if worker := e.worker; worker != "" {
+		cmd.Env = append(cmd.Env, "BENCH_WORKER="+worker)
+	}
 	return cmd
 }
 
@@ -347,7 +356,7 @@ func cachedVirtualBoxBox(list, name, version string) bool {
 
 type status struct{ State, Reason string }
 
-func execute(ctx context.Context, dir string) (result error) {
+func execute(ctx context.Context, dir string, workers int) (result error) {
 	var metadata manifest
 	if err := readJSON(filepath.Join(dir, "manifest.json"), &metadata); err != nil {
 		return err
@@ -368,6 +377,33 @@ func execute(ctx context.Context, dir string) (result error) {
 	if err = verifyAgent(filepath.Join(dir, "infra", "open-defender"), metadata.SHA256); err != nil {
 		return err
 	}
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(metadata.Trials) {
+		workers = len(metadata.Trials)
+	}
+	if workers > 1 {
+		if err = os.MkdirAll(filepath.Join(dir, "workers"), 0755); err != nil {
+			return err
+		}
+		for w := 1; w <= workers; w++ {
+			workerDir := filepath.Join(dir, "workers", fmt.Sprintf("%02d", w))
+			if err = os.MkdirAll(filepath.Join(workerDir, "infra"), 0755); err != nil {
+				return err
+			}
+			for _, name := range []string{"matrix.json", "manifest.json"} {
+				if err = copyFile(filepath.Join(dir, name), filepath.Join(workerDir, name)); err != nil {
+					return err
+				}
+			}
+			for _, name := range []string{"Vagrantfile", "provision.sh", "guest.py", "open-defender"} {
+				if err = copyFile(filepath.Join(dir, "infra", name), filepath.Join(workerDir, "infra", name)); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	lock := filepath.Join(dir, "active.lock")
 	file, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -376,7 +412,7 @@ func execute(ctx context.Context, dir string) (result error) {
 	file.Close()
 	defer os.Remove(lock)
 	logPath := filepath.Join(dir, "run.log")
-	runLog, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	runLog, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
@@ -386,7 +422,7 @@ func execute(ctx context.Context, dir string) (result error) {
 	releaseAwake := holdHostAwake(e.progress)
 	defer releaseAwake()
 	started := time.Now()
-	e.progress.Printf("Suite %s (%d trials), UTC timestamps, log: %s", metadata.Suite, len(metadata.Trials), logPath)
+	e.progress.Printf("Suite %s (%d trials, %d workers), UTC timestamps, log: %s", metadata.Suite, len(metadata.Trials), workers, logPath)
 	if metadata.AgentRevision == "" {
 		e.progress.Printf("Agent revision unavailable in binary build information; SHA-256 %s", metadata.SHA256)
 	} else if metadata.AgentRevision != metadata.Revision {
@@ -400,6 +436,15 @@ func execute(ctx context.Context, dir string) (result error) {
 		defer cancel()
 		e.progress.Print("Cleaning up suite VMs")
 		destroyErr := e.vagrant(cleanup, "destroy", "-f")
+		if workers > 1 {
+			for w := 1; w <= workers; w++ {
+				worker := environment{dir: filepath.Join(dir, "workers", fmt.Sprintf("%02d", w)), manifest: metadata,
+					progress: log.New(io.MultiWriter(os.Stdout, runLog), fmt.Sprintf("[w%02d] ", w), log.Ldate|log.Ltime|log.LUTC),
+					worker:   fmt.Sprintf("-%02d", w)}
+				worker.progress.Print("Cleaning up worker VMs")
+				destroyErr = errors.Join(destroyErr, worker.vagrant(cleanup, "destroy", "-f"))
+			}
+		}
 		e.progress.Print("Generating report.html and summary.csv")
 		result = errors.Join(result, destroyErr, report(dir))
 		if result != nil {
@@ -413,53 +458,85 @@ func execute(ctx context.Context, dir string) (result error) {
 		return err
 	}
 	e.progress.Print("VM preparation complete; starting trial loop")
-	for i, t := range metadata.Trials {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	var next int
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	var resultErr error
+	for w := 1; w <= workers; w++ {
+		worker := e
+		if workers > 1 {
+			worker = environment{dir: filepath.Join(dir, "workers", fmt.Sprintf("%02d", w)), manifest: metadata,
+				progress: log.New(io.MultiWriter(os.Stdout, runLog), fmt.Sprintf("[w%02d] ", w), log.Ldate|log.Ltime|log.LUTC),
+				worker:   fmt.Sprintf("-%02d", w)}
+			worker.progress.Print("Preparing clean VM snapshots")
+			if err = worker.provision(ctx, m); err != nil {
+				return err
+			}
+			worker.progress.Print("VM preparation complete; starting trial loop")
 		}
-		parent := filepath.Join(dir, "runs", fmt.Sprintf("%03d", i+1))
-		retriedInfrastructureFailure := false
-		for attempt := 1; ; attempt++ {
-			path := filepath.Join(parent, fmt.Sprintf("attempt-%03d", attempt))
-			var previous status
-			if err = readJSON(filepath.Join(path, "status.json"), &previous); err == nil {
-				if previous.State != "invalid" {
-					e.progress.Printf("Trial %d/%d already recorded: %s", i+1, len(metadata.Trials), previous.State)
-					if previous.State != "valid" {
-						result = errors.Join(result, fmt.Errorf("trial %03d: %s: %s", i+1, previous.State, previous.Reason))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				mu.Lock()
+				if next >= len(metadata.Trials) {
+					mu.Unlock()
+					return
+				}
+				i := next
+				next++
+				mu.Unlock()
+				t := metadata.Trials[i]
+				parent := filepath.Join(worker.dir, "runs", fmt.Sprintf("%03d", i+1))
+				retriedInfrastructureFailure := false
+				for attempt := 1; ; attempt++ {
+					path := filepath.Join(parent, fmt.Sprintf("attempt-%03d", attempt))
+					var previous status
+					if err = readJSON(filepath.Join(path, "status.json"), &previous); err == nil {
+						if previous.State != "invalid" {
+							worker.progress.Printf("Trial %d/%d already recorded: %s", i+1, len(metadata.Trials), previous.State)
+							if previous.State != "valid" {
+								mu.Lock()
+								resultErr = errors.Join(resultErr, fmt.Errorf("trial %03d: %s: %s", i+1, previous.State, previous.Reason))
+								mu.Unlock()
+							}
+							break
+						}
+						continue
+					}
+					if _, err = os.Stat(path); err == nil {
+						continue
+					}
+					if err = os.MkdirAll(path, 0755); err != nil {
+						return
+					}
+					trialStart := time.Now()
+					worker.progress.Printf("Trial %d/%d attempt %d: profile=%s mode=%q load=%s repeat=%d measurement=%ds",
+						i+1, len(metadata.Trials), attempt, t.Profile, t.Mode, t.Load, t.Repetition, t.Measure)
+					state, trialErr := worker.runTrial(ctx, m, t, path)
+					if trialErr != nil {
+						state = status{"invalid", trialErr.Error()}
+					}
+					if err = writeJSON(filepath.Join(path, "status.json"), state); err != nil {
+						return
+					}
+					worker.progress.Printf("Trial %d/%d attempt %d: %s (elapsed %s) %s",
+						i+1, len(metadata.Trials), attempt, state.State, time.Since(trialStart).Round(time.Second), state.Reason)
+					if trialErr != nil && ctx.Err() == nil && !retriedInfrastructureFailure {
+						retriedInfrastructureFailure = true
+						worker.progress.Printf("Retrying trial %d/%d after an infrastructure error", i+1, len(metadata.Trials))
+						continue
+					}
+					if state.State != "valid" {
+						mu.Lock()
+						resultErr = errors.Join(resultErr, fmt.Errorf("trial %03d: %s: %s", i+1, state.State, state.Reason))
+						mu.Unlock()
 					}
 					break
 				}
-				continue
 			}
-			if _, err = os.Stat(path); err == nil {
-				continue
-			}
-			if err = os.MkdirAll(path, 0755); err != nil {
-				return err
-			}
-			trialStart := time.Now()
-			e.progress.Printf("Trial %d/%d attempt %d: profile=%s mode=%q load=%s repeat=%d measurement=%ds",
-				i+1, len(metadata.Trials), attempt, t.Profile, t.Mode, t.Load, t.Repetition, t.Measure)
-			state, trialErr := e.runTrial(ctx, m, t, path)
-			if trialErr != nil {
-				state = status{"invalid", trialErr.Error()}
-			}
-			if err = writeJSON(filepath.Join(path, "status.json"), state); err != nil {
-				return err
-			}
-			e.progress.Printf("Trial %d/%d attempt %d: %s (elapsed %s) %s",
-				i+1, len(metadata.Trials), attempt, state.State, time.Since(trialStart).Round(time.Second), state.Reason)
-			if trialErr != nil && ctx.Err() == nil && !retriedInfrastructureFailure {
-				retriedInfrastructureFailure = true
-				e.progress.Printf("Retrying trial %d/%d after an infrastructure error", i+1, len(metadata.Trials))
-				continue
-			}
-			if state.State != "valid" {
-				result = errors.Join(result, fmt.Errorf("trial %03d: %s: %s", i+1, state.State, state.Reason))
-			}
-			break
-		}
+		}()
 	}
-	return result
+	wg.Wait()
+	return errors.Join(result, resultErr)
 }

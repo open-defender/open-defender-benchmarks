@@ -32,6 +32,7 @@ func entry() error {
 	version := flags.String("box-version", "", "pinned Vagrant box version")
 	input := flags.String("input", "", "results directory")
 	id := flags.String("run-id", "", "run ID under results")
+	workers := flags.Int("workers", 1, "parallel trial workers, each with its own VM pair")
 	if err := flags.Parse(os.Args[2:]); err != nil {
 		return err
 	}
@@ -48,7 +49,7 @@ func entry() error {
 		if filepath.Base(*id) != *id || *id == "" || *id == "." || *id == ".." {
 			return fmt.Errorf("invalid --run-id")
 		}
-		return execute(ctx, filepath.Join("results", *id))
+		return execute(ctx, filepath.Join("results", *id), *workers)
 	case "doctor":
 		return doctor(ctx)
 	case "plan", "run":
@@ -72,7 +73,7 @@ func entry() error {
 		if err := doctor(ctx); err != nil {
 			return err
 		}
-		return prepare(ctx, *profile, *suite, *agent, *digest, *box, *version)
+		return prepare(ctx, *profile, *suite, *agent, *digest, *box, *version, *workers)
 	default:
 		return fmt.Errorf("unknown command %q", verb)
 	}

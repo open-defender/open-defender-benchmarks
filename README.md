@@ -6,6 +6,8 @@ An open benchmark for measuring the CPU and RAM costs of [Open Defender](https:/
 
 The benchmark runner and offline report are available for a pilot. The live two-VM measurements still need validation on a VirtualBox host.
 
+The default firewall engine for new runs is `xdp`. Use an Open Defender binary that supports `firewall_engine: xdp`. The `firewall` suite explicitly compares XDP and iptables.
+
 ## Run a pilot
 
 Install Go 1.24 or newer, Vagrant and VirtualBox. Put `vagrant` and `VBoxManage` on PATH and enable hardware virtualization. Use a versioned Linux amd64 Vagrant box with cgroup v2 and BTF. Prepare a Linux amd64 Open Defender binary from the revision in the matrix and record its SHA-256.
