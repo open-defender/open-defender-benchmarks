@@ -70,7 +70,13 @@ func copyFile(src, dst string) error {
 
 func doctor(ctx context.Context) error {
 	for _, name := range []string{"vagrant", "VBoxManage"} {
-		cmd := exec.CommandContext(ctx, name, "--version")
+		binary := name
+		if runtime.GOOS == "windows" && name == "VBoxManage" && os.Getenv("ProgramFiles") != "" {
+			if _, err := exec.LookPath(name); err != nil {
+				binary = filepath.Join(os.Getenv("ProgramFiles"), "Oracle", "VirtualBox", "VBoxManage.exe")
+			}
+		}
+		cmd := exec.CommandContext(ctx, binary, "--version")
 		cmd.Env = append(os.Environ(), "VAGRANT_CHECKPOINT_DISABLE=1")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -107,13 +113,9 @@ func prepare(ctx context.Context, profile, suite, agent, digest, box, version st
 	if workers < 1 {
 		return fmt.Errorf("--workers must be at least 1")
 	}
-	vmCPUs := 2
-	if configured := os.Getenv("BENCH_VM_CPUS"); configured != "" {
-		var err error
-		vmCPUs, err = strconv.Atoi(configured)
-		if err != nil || vmCPUs < 1 || vmCPUs > 2 {
-			return fmt.Errorf("BENCH_VM_CPUS must be 1 or 2")
-		}
+	vmCPUs, err := configuredCPUs()
+	if err != nil {
+		return err
 	}
 	if version == "" {
 		return fmt.Errorf("--box-version is required")

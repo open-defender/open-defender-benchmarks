@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 )
 
 func main() {
@@ -18,7 +19,7 @@ func main() {
 
 func entry() error {
 	if len(os.Args) < 2 {
-		return fmt.Errorf("usage: bench plan|doctor|run|resume|report [flags]")
+		return fmt.Errorf("usage: bench plan|doctor|run|resume|report|charts [flags]")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -32,7 +33,8 @@ func entry() error {
 	version := flags.String("box-version", "", "pinned Vagrant box version")
 	input := flags.String("input", "", "results directory")
 	id := flags.String("run-id", "", "run ID under results")
-	workers := flags.Int("workers", 1, "parallel trial workers, each with its own VM pair")
+	workers := flags.String("workers", "1", "parallel trial workers (positive integer, or auto for run)")
+	resourcesOnly := flags.Bool("resources-only", false, "doctor: skip Vagrant and VirtualBox checks")
 	if err := flags.Parse(os.Args[2:]); err != nil {
 		return err
 	}
@@ -40,17 +42,35 @@ func entry() error {
 		return fmt.Errorf("unexpected positional arguments")
 	}
 	switch verb {
-	case "report":
+	case "report", "charts":
 		if *input == "" {
 			return fmt.Errorf("--input is required")
+		}
+		if verb == "charts" {
+			return dashboard(*input)
 		}
 		return report(*input)
 	case "resume":
 		if filepath.Base(*id) != *id || *id == "" || *id == "." || *id == ".." {
 			return fmt.Errorf("invalid --run-id")
 		}
-		return execute(ctx, filepath.Join("results", *id), *workers)
+		n, err := strconv.Atoi(*workers)
+		if err != nil || n < 1 {
+			return fmt.Errorf("resume requires a positive integer for --workers")
+		}
+		return execute(ctx, filepath.Join("results", *id), n)
 	case "doctor":
+		cpus, err := configuredCPUs()
+		if err != nil {
+			return err
+		}
+		_, err = recommend(cpus)
+		if *resourcesOnly {
+			return err
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
 		return doctor(ctx)
 	case "plan", "run":
 		m, err := readMatrix(*profile)
@@ -70,10 +90,14 @@ func entry() error {
 			fmt.Printf("%d trials, %d s across phases, plus VM and artifact operations\n", len(trials), seconds)
 			return nil
 		}
+		n, err := runWorkers(*workers, len(trials))
+		if err != nil {
+			return err
+		}
 		if err := doctor(ctx); err != nil {
 			return err
 		}
-		return prepare(ctx, *profile, *suite, *agent, *digest, *box, *version, *workers)
+		return prepare(ctx, *profile, *suite, *agent, *digest, *box, *version, n)
 	default:
 		return fmt.Errorf("unknown command %q", verb)
 	}

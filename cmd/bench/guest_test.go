@@ -59,6 +59,24 @@ marked_sources = [address for address, marked, handshake in connections if marke
 assert len(marked_sources) == 1, marked_sources
 assert connections[-2:] == [(marked_sources[0], False, True), ("172.30.0.3", False, True)], connections
 assert counts["Reconnect"]["Source"] == marked_sources[0], counts
+
+pending, starts = {}, {}
+record = generate.__globals__["record_thresholds"]
+record(["ssh match ip"] * 4 + ["ssh normal ip"], 1, pending, starts)
+record(["ssh match ip"], 61_000_000, pending, starts)
+assert not starts
+record(["ssh match ip"] * 4, 62_000_000, pending, starts)
+assert starts == {"ip": 62_000_000}
+
+timed = generate.__globals__["timed_probe"]
+for control in (True, False):
+    results = iter([True, True, False, control])
+    timed.__globals__["probe"] = lambda *a, **k: next(results)
+    samples = {}
+    assert timed("ip", samples)
+    assert ("ip" in samples) == control, samples
+    if control:
+        assert samples["ip"] >= 20_000
 `
 	cmd := exec.Command(python, "-c", code, filepath.Join("..", "..", "infra", "guest.py"))
 	cmd.Stdin = bytes.NewReader(input)

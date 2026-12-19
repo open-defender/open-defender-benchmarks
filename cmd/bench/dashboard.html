@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open Defender · Нагрузка</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f2f5f8;color:#162c43;font:15px/1.5 system-ui,sans-serif}
+main{width:min(1190px,94%);margin:38px auto}
+header,nav,.title{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header,.title{justify-content:space-between}
+header{border-bottom:1px solid #d5dfe6;padding-bottom:24px}
+strong{font-size:12px;letter-spacing:2px;color:#08776e}
+h1{font-size:clamp(26px,4vw,40px);margin:4px 0;letter-spacing:-1.4px}
+h2{font-size:18px;margin:0}
+small,p,#count{color:#536a80}
+#count{background:#e2ebf1;border-radius:20px;padding:7px 16px}
+nav{margin:24px 0 16px}
+select,button{font:inherit;border:1px solid #cbd7e0;border-radius:9px;color:inherit;background:white;padding:9px 14px;cursor:pointer}
+select{min-width:145px}
+label{display:grid;gap:5px;font-size:13px;font-weight:600}
+button:hover,select:hover{border-color:#08776e}
+section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+article{background:white;border:1px solid #dee6ec;box-shadow:0 6px 24px #24456308;border-radius:18px;padding:20px;overflow:auto}
+svg{display:block;width:100%;min-width:440px}
+button{color:#106c65;font-size:13px;font-weight:600;padding:6px 11px}
+p{font-size:13px;margin:18px 0}
+@media(max-width:940px){section{grid-template-columns:minmax(0,1fr)}main{margin:20px auto}article{padding:12px}}
+</style>
+<main>
+<header><div><strong>OPEN DEFENDER &nbsp; / &nbsp; BENCHMARKS</strong>
+<h1>Нагрузка на процессор и память</h1></div><div id="count"></div></header>
+<nav>
+<label>Источник данных<select id="source"><option>Агент</option><option>Целевая ВМ</option><option>Генератор нагрузки</option></select></label>
+<label>Сравнение<select id="group"><option>По уровню нагрузки</option><option>По профилю</option></select></label>
+<label><span id="filterLabel"></span><select id="filter"></select></label>
+</nav>
+<section></section>
+<p>Столбцы показывают медиану успешных прогонов. Наведите курсор на столбец, чтобы увидеть диапазон и число измерений. Пропущенные значения исключены.</p>
+<p>Idle — простой. Background — фоновая нагрузка. В стандартной матрице доля помеченных событий составляет 1% для low, 10% для medium и 50% для high.</p>
+</main>
+<script>
+const rows = {{.}} || [];
+const el = id => document.getElementById(id);
+const source = el('source'), group = el('group'), filter = el('filter');
+const colors = new Map([['logger','#087f79'],['blocker','#6653c8'],['off','#788ba1'],['resource','#ac631b']]);
+const order = ['idle','background','low','medium','high'];
+const unique = a => [...new Set(a)];
+const loads = unique(rows.map(r=>r.Load)).sort((a,b)=>order.indexOf(a)-order.indexOf(b));
+const profiles = unique(rows.map(r=>r.Profile)).sort();
+const fmt = n => n.toLocaleString('ru-RU',{maximumFractionDigits:3});
+const mode = r => r.Mode || r.Profile;
+const byLoad = () => group.selectedIndex===0;
+function reset(){
+  const names = byLoad()?profiles:loads;
+  el('filterLabel').textContent = byLoad()?'Профиль':'Нагрузка';
+  filter.replaceChildren(...names.map(name=>new Option(name,name)));
+  const preferred = byLoad()?'all':'medium';
+  if(names.includes(preferred))filter.value=preferred;
+  draw();
+}
+function draw(){
+  const offset = source.selectedIndex*2;
+  const subset = rows.filter(r=>(byLoad()?r.Profile:r.Load)===filter.value);
+  const key = r => byLoad()?r.Load:r.Profile;
+  const names = (byLoad()?loads:profiles).filter(name=>subset.some(r=>key(r)===name));
+  const modes = unique(subset.map(mode)).sort((a,b)=>[...colors.keys()].indexOf(a)-[...colors.keys()].indexOf(b));
+  el('count').textContent = 'Прогонов в выборке · '+subset.length+' / '+rows.length;
+  const section = document.querySelector('section');
+  section.replaceChildren();
+  for(const index of [offset,offset+1]){
+    const unit = index%2?'МиБ':index===0?'% одного ядра':'%';
+    const title = (index%2?'Память · ':'CPU · ')+unit;
+    const card = document.createElement('article');
+    const head = document.createElement('div');
+    head.className='title';
+    const heading=document.createElement('h2');
+    heading.textContent=index%2?'Оперативная память':'Процессор';
+    head.append(heading);
+    card.append(head);
+    section.append(card);
+    const groups = [];
+    for(const name of names){
+      const bars=[];
+      for(const m of modes){
+        const values=subset.filter(r=>key(r)===name && mode(r)===m).map(r=>r.Values[index]).filter(Number.isFinite).sort((a,b)=>a-b);
+        if(!values.length)continue;
+        const mid=Math.floor(values.length/2);
+        const median=(values[mid]+values[values.length-1-mid])/2;
+        bars.push({m,values,median});
+      }
+      if(bars.length)groups.push({name,bars});
+    }
+    if(!groups.length){
+      const empty=document.createElement('p');
+      empty.textContent='Для этой выборки нет измерений.';
+      card.append(empty);
+      continue;
+    }
+    const peak=Math.max(...groups.flatMap(g=>g.bars.map(b=>b.median)))||1;
+    const step=10**Math.floor(Math.log10(peak));
+    const max=Math.ceil(peak/step*2)*step/2;
+    const rowHeight=Math.max(54,22+20*Math.max(...groups.map(g=>g.bars.length)));
+    const height=92+rowHeight*groups.length;
+    const ns='http://www.w3.org/2000/svg';
+    const svg=document.createElementNS(ns,'svg');
+    svg.setAttribute('viewBox','0 0 560 '+height);
+    svg.setAttribute('font-family','system-ui,sans-serif');
+    svg.setAttribute('aria-label',title);
+    svg.setAttribute('role','img');
+    card.append(svg);
+    function add(tag,attrs,text,parent=svg){
+      const obj=document.createElementNS(ns,tag);
+      for(const [k,v] of Object.entries(attrs))obj.setAttribute(k,v);
+      if(text!==undefined)obj.textContent=text;
+      parent.append(obj);
+      return obj;
+    }
+    function label(x,y,text,anchor='start',color='#38546c',size=13){
+      return add('text',{x,y,fill:color,'text-anchor':anchor,'font-size':size},text);
+    }
+    add('rect',{width:560,height,fill:'white'});
+    label(4,27,source.value+'  /  '+filter.value+'  /  '+title);
+    modes.forEach((m,i)=>{
+      add('rect',{x:5+i*130,y:42,width:10,height:10,rx:3,fill:colors.get(m)||'#788ba1'});
+      label(21+i*130,52,m);
+    });
+    for(let i=0;i<=4;i++){
+      const x=138+85*i;
+      add('line',{x1:x,x2:x,y1:69,y2:height-28,stroke:'#e2eaf0','stroke-dasharray':i?'3 4':'0'});
+      label(x,height-7,fmt(max*i/4),'middle','#617689',12);
+    }
+    groups.forEach(({name,bars},i)=>{
+      const center=68+(i+.5)*rowHeight;
+      label(125,center+4,name,'end','#243b52',13);
+      bars.forEach(({m,values,median},j)=>{
+        const y=center+(j-(bars.length-1)/2)*20;
+        const width=340*median/max;
+        const bar=add('rect',{x:138,y:y-7,width:Math.max(width,1),height:14,rx:4,fill:colors.get(m)||'#788ba1'});
+        add('title',{},name+' · '+m+' · n='+values.length+' · '+fmt(values[0])+' – '+fmt(values.at(-1))+' '+unit,bar);
+        label(146+width,y+4,fmt(median),'start','#19344c',13);
+      });
+    });
+    const save=document.createElement('button');
+    save.textContent='↓ SVG';
+    save.onclick=()=>{
+      const link=document.createElement('a');
+      link.href=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml;charset=utf-8'}));
+      link.download='open-defender-'+['agent','target','loadgen'][source.selectedIndex]+'-'+filter.value+(index%2?'-ram':'-cpu')+'.svg';
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+    };
+    head.append(save);
+  }
+}
+source.onchange=filter.onchange=draw;
+group.onchange=reset;
+if(loads.length<2 || !profiles.includes('all'))group.selectedIndex=1;
+reset();
+</script>
+</html>

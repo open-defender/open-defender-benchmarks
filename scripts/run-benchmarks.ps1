@@ -12,8 +12,8 @@ param(
     [string]$BoxVersion = '202510.26.0',
     [ValidateSet(1, 2)]
     [int]$VmCpus = 1,
-    [ValidateRange(1, 32)]
-    [int]$Workers = 1
+    [ValidatePattern('^(auto|[1-9][0-9]*)$')]
+    [string]$Workers = '1'
 )
 
 Set-StrictMode -Version Latest

@@ -63,3 +63,19 @@ The GitHub workflow uses a dedicated Linux runner with the `open-defender-bench`
 - [Implementation plan and acceptance criteria](docs/PLAN.md)
 - [Measurement methodology](docs/METHODOLOGY.md)
 - [Shared experiment matrix](profiles/reference.json)
+
+## Worker sizing and load charts
+
+On Windows and Linux, `go run ./cmd/bench doctor` recommends a worker count using half of logical CPUs, half of total RAM and currently available memory. Use `--resources-only` to skip tool checks. Each worker needs two VMs with `BENCH_VM_CPUS` vCPUs each (CLI default 2, PowerShell default 1), 6 GiB RAM and an estimated 512 MiB overhead. This is a planning budget. Actual hypervisor overhead varies.
+
+Use `run --workers auto`, PowerShell `-Workers auto` or Bash `BENCH_WORKERS=auto` to apply the recommendation. Auto stops before starting VMs if no pair fits. The default remains one worker and explicit counts override the recommendation.
+
+Reports include an offline `load.html`. Rebuild it from saved results alone with `go run ./cmd/bench charts --input results/ID/summary.csv` or pass the run directory. Compare median CPU and RAM by load or profile for the agent, target or generator and export SVGs. Only valid trials contribute.
+
+## Detection and blocking latency
+
+For valid trials, `summary.csv` and `report.html` report the sample count and nearest-rank p50, p95 and p99 in milliseconds per monitor. Blank fields indicate missing observations. Only matched samples contribute to percentiles.
+
+**TimeToDetect** ends when journald records the first matching alert on the target. It starts at the first SYN to port 18182 per IP, the batch write reaching five matching log entries per IP in 60 seconds, or command launch in logger mode (matched by PID). Older runs can recover network detection latency from `ingress.txt` and `events.jsonl`.
+
+**TimeToBlock** measures marked command launch to permission denial. In `ip-1000` and `firewall` network blocker trials, it estimates the interval from the first marked connection attempt to the start of the first failed handshake on the normal port from that IP. After initial success the generator makes up to 50 extra probes with 10 ms pauses. These affect load but are excluded from scheduled connection counts. The failed probe's timeout is excluded. A successful control handshake and matching iptables drop counter or attached XDP with a matching ban database entry are required. Compare sample count with `network_timed_sources`. Unconfirmed or late blocks outside the probe window are omitted. Synthetic log IPs have no blocking probes.

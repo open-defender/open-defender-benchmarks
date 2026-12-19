@@ -63,3 +63,19 @@ GitHub 工作流使用标签为 `open-defender-bench` 的专用 Linux 运行器�
 - [开发计划与验收标准](docs/PLAN.zh-CN.md)
 - [测量方法](docs/METHODOLOGY.zh-CN.md)
 - [共用实验矩阵](profiles/reference.json)
+
+## 并发数建议与负载图表
+
+在 Windows 和 Linux 上，`go run ./cmd/bench doctor` 根据逻辑 CPU 总数的一半、物理内存总量的一半和当前可用内存推荐并发数。使用 `--resources-only` 可跳过工具检查。每个工作进程需要两台虚拟机，每台分配 `BENCH_VM_CPUS` 个虚拟 CPU（命令行默认 2，PowerShell 默认 1）。两台虚拟机共需 6 GiB 内存，另预留 512 MiB 开销。实际开销可能变化。
+
+使用 `run --workers auto`、PowerShell 的 `-Workers auto` 或 Bash 的 `BENCH_WORKERS=auto` 自动选择并发数。资源不足时自动模式会在启动虚拟机前停止。默认仍为一个工作进程，可手动指定数量。
+
+报告会自动生成离线图表 `load.html`。也可运行 `go run ./cmd/bench charts --input results/ID/summary.csv` 或传入结果目录，按负载或配置比较代理、目标机及负载生成器的 CPU 和内存中位数并导出 SVG。仅统计有效测试。
+
+## 检测和封禁延迟
+
+对于有效的测试，`summary.csv` 和 `report.html` 按监控器列出样本数以及以毫秒为单位的 p50、p95、p99（排名向上取整）。空白表示无可用样本。只有匹配成功的事件才参与统计。
+
+**TimeToDetect** 的终点是目标机 journald 记录首条匹配告警的时间。起点分别为每个 IP 首次向 18182 端口发送的 SYN 到达时、同一 IP 在 60 秒内达到 5 条匹配记录的那批日志写入时，或 logger 模式下命令启动时（按 PID 匹配）。旧测试可通过 `ingress.txt` 和 `events.jsonl` 恢复网络检测延迟。
+
+**TimeToBlock** 记录被标记命令从启动到收到权限拒绝的时间。在 `ip-1000` 和 `firewall` 的网络封禁模式中，计时从首次尝试连接标记端口开始，到该 IP 首次向普通端口发起失败握手为止，不计最后一次握手的超时等待。首次连接成功后，生成器每次暂停 10 毫秒，最多额外探测 50 次。这些探测会增加负载，但不计入计划连接数。只有对照连接成功，并且 iptables 有对应的丢包计数或 XDP 已挂载且数据库中有对应的封禁记录，才计入样本。请将样本数与 `network_timed_sources` 对照。未确认或超出探测窗口的封禁不计入统计。合成日志中的 IP 不做封禁探测。

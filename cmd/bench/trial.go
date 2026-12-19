@@ -150,6 +150,9 @@ func (e environment) runTrial(parent context.Context, m matrix, t trial, path st
 }
 
 type counts struct {
+	LogStartUs, CommandStartUs, NetworkBlockUs                                          map[string]int64
+	CommandBlockUs                                                                      []int64
+	NetworkTimed                                                                        int
 	Attempts, Connected, Executed, Denied, Errors, Unique, LogLines, Restarts, BanRules int
 	Active                                                                              bool
 	Reconnect                                                                           *reconnect
@@ -158,6 +161,17 @@ type counts struct {
 type reconnect struct {
 	Source                      string
 	Connected, ControlConnected bool
+}
+
+func droppedSource(line string) string {
+	fields := strings.Fields(line)
+	if len(fields) < 9 || (fields[2] != "DROP" && fields[2] != "REJECT") {
+		return ""
+	}
+	if packets, err := strconv.ParseUint(fields[0], 10, 64); err == nil && packets > 0 {
+		return strings.TrimSuffix(fields[7], "/32")
+	}
+	return ""
 }
 
 func checkReconnect(path string, t trial, result *reconnect) (status, error) {
@@ -187,11 +201,7 @@ func checkReconnect(path string, t trial, result *reconnect) (status, error) {
 			return status{}, err
 		}
 		for _, line := range strings.Split(string(data), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) < 9 || (fields[2] != "DROP" && fields[2] != "REJECT") || strings.TrimSuffix(fields[7], "/32") != result.Source {
-				continue
-			}
-			if packets, err := strconv.ParseUint(fields[0], 10, 64); err == nil && packets > 0 {
+			if droppedSource(line) == result.Source {
 				return status{"valid", ""}, nil
 			}
 		}

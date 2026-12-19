@@ -2,6 +2,7 @@
 """Replay synthetic records and ordinary connections inside the fixed VM pair."""
 
 import concurrent.futures
+from collections import deque
 import csv
 import http.server
 import ipaddress
@@ -163,8 +164,25 @@ class Probe(socketserver.BaseRequestHandler):
         self.request.sendall(b"ok")
 
 
+def record_thresholds(records, written, pending, starts):
+    # Match tries=5 and window_seconds=60 in agentConfig. Each log has its own IP bank.
+    for record in records:
+        if " match " not in record:
+            continue
+        ip = record.rsplit(" ", 1)[1]
+        if ip in starts:
+            continue
+        window = pending.setdefault(ip, deque(maxlen=5))
+        window.append(written)
+        if len(window) == 5 and written - window[0] <= 60_000_000:
+            starts[ip] = written
+            del pending[ip]
+
+
 def receiver(start, finish):
-    counts = {"LogLines": 0, "Executed": 0, "Denied": 0, "Errors": 0}
+    pending = {}
+    counts = {"LogLines": 0, "Executed": 0, "Denied": 0, "Errors": 0,
+              "LogStartUs": {}, "CommandStartUs": {}, "CommandBlockUs": []}
     account = pwd.getpwnam("odbench")
 
     class Receiver(http.server.BaseHTTPRequestHandler):
@@ -179,19 +197,33 @@ def receiver(start, finish):
             for stream in STREAMS:
                 records = body[stream]
                 with (ROOT / f"{stream}.log").open("a") as output:
-                    output.write("\n".join(records) + "\n")
+                    data = "\n".join(records) + "\n"
+                    written = time.time_ns() // 1000
+                    output.write(data)
                 if measured:
                     counts["LogLines"] += len(records)
+                    record_thresholds(records, written, pending, counts["LogStartUs"])
             for mark in body["execute"]:
                 name = "odbench-marked" if mark else "odbench-neutral"
+                stamp = time.time_ns() // 1000
+                started = time.monotonic_ns()
                 try:
-                    subprocess.run([str(ROOT / name)], user=account.pw_uid, group=account.pw_gid,
-                                   check=True, timeout=1)
+                    with subprocess.Popen([str(ROOT / name)], user=account.pw_uid, group=account.pw_gid) as proc:
+                        try:
+                            if proc.wait(timeout=1):
+                                raise subprocess.CalledProcessError(proc.returncode, proc.args)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            raise
                     if measured:
                         counts["Executed"] += 1
+                        if mark:
+                            counts["CommandStartUs"][proc.pid] = stamp
                 except PermissionError:
                     if measured:
                         counts["Denied"] += 1
+                        if mark:
+                            counts["CommandBlockUs"].append((time.monotonic_ns() - started) // 1000)
                 except subprocess.SubprocessError:
                     if measured:
                         counts["Errors"] += 1
@@ -246,11 +278,12 @@ def target(settings, start, epoch):
     if trial.get("FirewallEngine") == "xdp" and service:
         source = last_marked_source(settings)
         link_info = json.loads(command("ip", "-j", "-details", "link", "show", "dev", iface(TARGET)))[0]
-        banned = False
+        banned = []
         if source is not None and trial["Mode"] == "blocker":
             with sqlite3.connect("file:/var/open-defender/blocked.db?mode=ro", uri=True) as db:
-                banned = db.execute("SELECT COUNT(*) FROM bans WHERE ip = ?", (source,)).fetchone()[0] > 0
-        evidence = {"Source": source, "Banned": banned, "Attached": bool(link_info.get("xdp")),
+                banned = [ip for ip, in db.execute("SELECT ip FROM bans") if ip in source_set]
+        evidence = {"Source": source, "Banned": source in banned, "NetworkBans": banned,
+                    "Attached": bool(link_info.get("xdp")),
                     "Interface": link_info}
         (ROOT / "xdp-evidence.json").write_text(json.dumps(evidence) + "\n")
     return counts
@@ -263,6 +296,21 @@ def probe(address, marked, *, handshake_only=False):
             return handshake_only or conn.recv(2) == b"ok"
     except (TimeoutError, ConnectionError):
         return False
+
+
+def timed_probe(address, samples):
+    """Keep the original workload result separate from the extra handshake checks."""
+    start = time.monotonic_ns()
+    connected = probe(address, True)
+    if connected:
+        for _ in range(50):
+            time.sleep(0.01)
+            elapsed = (time.monotonic_ns() - start) // 1000
+            if not probe(address, False, handshake_only=True):
+                if probe(GENERATOR, False, handshake_only=True):
+                    samples[address] = elapsed
+                break
+    return connected
 
 
 def batch(settings, tick, marked, offset):
@@ -302,6 +350,10 @@ def generate(settings, start):
     addresses, offset = scheduled_addresses(settings)
     counts = {"Attempts": 0, "Connected": 0, "Errors": 0}
     last_marked_address = None
+    time_blocks = (trial.get("CheckReconnect") and trial.get("Mode") == "blocker"
+                   and "ebpf_monitors.network_antirecon" in trial["Monitors"])
+    timed = set()
+    samples = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as collector, \
             concurrent.futures.ThreadPoolExecutor(max_workers=16) as workers, \
             concurrent.futures.ThreadPoolExecutor(max_workers=1) as log_worker:
@@ -323,7 +375,11 @@ def generate(settings, start):
                     address = addresses[index % len(addresses)]
                     if selected:
                         last_marked_address = address
-                    probes.append(workers.submit(probe, address, selected))
+                    if time_blocks and selected and address not in timed:
+                        timed.add(address)
+                        probes.append(workers.submit(timed_probe, address, samples))
+                    else:
+                        probes.append(workers.submit(probe, address, selected))
                 if tick >= 0:
                     counts["Attempts"] += len(probes)
                 pending.append((tick, posted, probes))
@@ -332,6 +388,9 @@ def generate(settings, start):
             for entry in pending:
                 settle(counts, *entry)
         sampled.result()
+    if time_blocks:
+        counts["NetworkBlockUs"] = samples
+        counts["NetworkTimed"] = len(timed)
     if trial.get("CheckReconnect") and last_marked_address is not None:
         # Leave time for the last alert to be processed and keep these
         # connections outside the measurement and source-population window.

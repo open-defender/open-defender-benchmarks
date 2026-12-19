@@ -46,8 +46,8 @@ sha256=${sha256_line%% *}
 box=${BENCH_BOX:-bento/ubuntu-24.04}
 box_version=${BENCH_BOX_VERSION:-202510.26.0}
 workers=${BENCH_WORKERS:-1}
-if ! [[ "$workers" =~ ^[0-9]+$ ]] || (( workers < 1 )); then
-    printf 'BENCH_WORKERS must be a positive integer: %s\n' "$workers" >&2
+if ! [[ "$workers" =~ ^(auto|[1-9][0-9]*)$ ]]; then
+    printf 'BENCH_WORKERS must be a positive integer or auto: %s\n' "$workers" >&2
     exit 2
 fi
 

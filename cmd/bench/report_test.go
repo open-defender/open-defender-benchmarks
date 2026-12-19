@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/csv"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -38,6 +40,13 @@ func TestPairedReport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	path := filepath.Join(dir, "runs", "003", "attempt-001")
+	if err := writeJSON(filepath.Join(path, "target-workload.json"), counts{LogStartUs: map[string]int64{"198.18.1.1": 1000000}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "events.jsonl"), []byte(`{"__REALTIME_TIMESTAMP":"1001123","MESSAGE":"ssh_monitor -> found offenders ip 198.18.1.1 while scanning syslog"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := report(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -47,5 +56,17 @@ func TestPairedReport(t *testing.T) {
 	}
 	if !strings.Contains(string(output), ",10.000,0.500,-10.000,-0.500,") {
 		t.Fatalf("missing paired measurements:\n%s", output)
+	}
+	rows, err := csv.NewReader(strings.NewReader(string(output))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := slices.Index(rows[0], "time_to_detect_ssh_p95_ms")
+	if col < 0 || rows[1][col] != "" || rows[3][col] != "1.123" {
+		t.Fatal(rows)
+	}
+	page, err := os.ReadFile(filepath.Join(dir, "report.html"))
+	if err != nil || !strings.Contains(string(page), "ssh 1.123 / 1.123 / 1.123 (n=1)") {
+		t.Fatal("missing HTML latency", err)
 	}
 }

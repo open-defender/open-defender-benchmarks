@@ -53,6 +53,7 @@ jobs:
           name: benchmark-reports-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             results/*/report.html
+            results/*/load.html
             results/*/summary.csv
             results/*/charts/*.svg
           if-no-files-found: ignore

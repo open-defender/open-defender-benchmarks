@@ -94,6 +94,8 @@ func summarize(samples []sample) (measurement, bool) {
 }
 
 type reportRow struct {
+	TimeToDetect, TimeToBlock                     distribution
+	NetworkTimed                                  int
 	ID                                            int
 	Trial                                         trial
 	Status                                        status
@@ -145,6 +147,17 @@ func report(dir string) error {
 				row.Unique, row.BanRules, row.Denied = target.Unique, target.BanRules, target.Denied
 				row.Attempts, row.Connected = sender.Attempts, sender.Connected
 				row.Reconnect = sender.Reconnect
+				if row.Status.State == "valid" && t.Profile != "off" {
+					row.TimeToDetect, err = detectionTimes(attempt, target)
+					if err != nil {
+						return err
+					}
+					row.TimeToBlock, err = blockTimes(attempt, t, target, sender)
+					if err != nil {
+						return err
+					}
+					row.NetworkTimed = sender.NetworkTimed
+				}
 				break
 			}
 			if row.Status.State != "pending" {
@@ -181,6 +194,9 @@ func report(dir string) error {
 	if err := summaryCSV(dir, rows); err != nil {
 		return err
 	}
+	if err := dashboard(dir); err != nil {
+		return err
+	}
 	if err := writeCharts(dir, rows); err != nil {
 		return err
 	}
@@ -215,7 +231,17 @@ func summaryCSV(dir string, rows []reportRow) error {
 		return err
 	}
 	writer := csv.NewWriter(file)
-	_ = writer.Write([]string{"id", "profile", "mode", "load", "repeat", "status", "reason", "target_cpu_pct", "target_ram_mib", "service_cpu_pct_one_core", "service_ram_mib", "loadgen_cpu_pct", "loadgen_ram_mib", "delta_cpu_pp", "delta_ram_mib", "blocker_minus_logger_cpu_pp", "blocker_minus_logger_ram_mib", "unique_ipv4", "ban_rules_at_end", "connections_attempted", "connections_completed", "command_denials", "reconnect_source", "reconnect_connected", "reconnect_control_connected"})
+	header := []string{"id", "profile", "mode", "load", "repeat", "status", "reason", "target_cpu_pct", "target_ram_mib", "service_cpu_pct_one_core", "service_ram_mib", "loadgen_cpu_pct", "loadgen_ram_mib", "delta_cpu_pp", "delta_ram_mib", "blocker_minus_logger_cpu_pp", "blocker_minus_logger_ram_mib", "unique_ipv4", "ban_rules_at_end", "connections_attempted", "connections_completed", "command_denials", "reconnect_source", "reconnect_connected", "reconnect_control_connected"}
+	for _, metric := range []struct {
+		prefix string
+		names  []string
+	}{{"time_to_detect", detectNames}, {"time_to_block", blockNames}} {
+		for _, name := range metric.names {
+			prefix := metric.prefix + "_" + name + "_"
+			header = append(header, prefix+"n", prefix+"p50_ms", prefix+"p95_ms", prefix+"p99_ms")
+		}
+	}
+	_ = writer.Write(append(header, "network_timed_sources"))
 	for _, row := range rows {
 		t := row.Trial
 		values := []string{strconv.Itoa(row.ID), t.Profile, t.Mode, t.Load, strconv.Itoa(t.Repetition), row.Status.State, row.Status.Reason}
@@ -234,6 +260,9 @@ func summaryCSV(dir string, rows []reportRow) error {
 		} else {
 			values = append(values, "", "", "")
 		}
+		values = append(values, row.TimeToDetect.columns(detectNames)...)
+		values = append(values, row.TimeToBlock.columns(blockNames)...)
+		values = append(values, strconv.Itoa(row.NetworkTimed))
 		_ = writer.Write(values)
 	}
 	writer.Flush()
@@ -256,19 +285,23 @@ meter {display:block; width:7rem} .scroll {overflow:auto} code {overflow-wrap:an
 <p><label><span data-i="Language">Language</span> <select id="lang"><option value="en">English</option><option value="ru">Русский</option><option value="zh-CN">简体中文</option></select></label>
 <label><span data-i="Mode">Mode</span> <select id="mode"><option value="*" data-i="All">All</option><option>logger</option><option>blocker</option></select></label>
 <a href="summary.csv" data-i="Download CSV">Download CSV</a> ·
+<a href="load.html">CPU &amp; RAM ↗</a> ·
 <a href="charts/target-cpu.svg">Δ CPU</a> · <a href="charts/target-ram.svg">Δ RAM</a> ·
 <a href="charts/mode-cpu.svg">blocker − logger CPU</a> · <a href="charts/mode-ram.svg">blocker − logger RAM</a></p>
 <div class="scroll"><table>
 <thead><tr><th data-i="Run">Run</th><th data-i="Profile">Profile</th><th data-i="Mode">Mode</th><th data-i="Load">Load</th><th data-i="Status">Status</th>
 <th data-i="Target CPU %">Target CPU %</th><th data-i="Target RAM MiB">Target RAM MiB</th><th data-i="Agent CPU %">Agent CPU %</th><th data-i="Agent RAM MiB">Agent RAM MiB</th>
-<th data-i="Unique IPv4">Unique IPv4</th><th data-i="Ban rules">Ban rules</th><th data-i="TCP reconnect">TCP reconnect</th><th data-i="Control connection">Control connection</th><th>Δ CPU pp</th><th>Δ RAM MiB</th></tr></thead>
+<th data-i="Unique IPv4">Unique IPv4</th><th data-i="Ban rules">Ban rules</th><th data-i="TCP reconnect">TCP reconnect</th><th data-i="Control connection">Control connection</th><th>Δ CPU pp</th><th>Δ RAM MiB</th><th>TimeToDetect · p50 / p95 / p99 (ms)</th><th>TimeToBlock · p50 / p95 / p99 (ms)</th></tr></thead>
 <tbody>{{range .Rows}}<tr data-mode="{{.Trial.Mode}}">
 <td>{{.ID}}</td><td>{{.Trial.Profile}}</td><td>{{.Trial.Mode}}</td><td>{{.Trial.Load}}</td><td title="{{.Status.Reason}}">{{.Status.State}}</td>
 {{with .Target}}<td>{{printf "%.2f" .CPU}} <meter min="0" max="100" value="{{bar .CPU}}"></meter></td><td>{{printf "%.2f" .RAM}}</td><td>{{number .ServiceCPU}}</td><td>{{number .ServiceRAM}}</td>{{else}}<td></td><td></td><td></td><td></td>{{end}}
 <td>{{.Unique}}</td><td>{{.BanRules}}</td>
 <td>{{with .Reconnect}}<code>{{.Source}}</code> {{if .Connected}}<span data-i="Connected">Connected</span>{{else}}<span data-i="No connection">No connection</span>{{end}}{{end}}</td>
 <td>{{with .Reconnect}}{{if .ControlConnected}}<span data-i="Connected">Connected</span>{{else}}<span data-i="No connection">No connection</span>{{end}}{{end}}</td>
-<td>{{number .DeltaCPU}}</td><td>{{number .DeltaRAM}}</td></tr>{{end}}</tbody></table></div>
+<td>{{number .DeltaCPU}}</td><td>{{number .DeltaRAM}}</td>
+<td>{{range $name,$value := .TimeToDetect}}<div>{{$name}} {{$value}}</div>{{end}}</td>
+<td>{{range $name,$value := .TimeToBlock}}<div>{{$name}} {{$value}}</div>{{end}}{{if .NetworkTimed}}<div>TCP probes ≥10 ms · N={{.NetworkTimed}}</div>{{end}}</td>
+</tr>{{end}}</tbody></table></div>
 <script>
 const terms = {
   ru: ["Язык","Режим","Все","Скачать CSV","Прогон","Профиль","Нагрузка","Статус","CPU цели, %","RAM цели, МиБ","CPU агента, %","RAM агента, МиБ","Уникальные IPv4","Правила блокировки","Ревизия агента","Недоступна","Ревизия в матрице","Повтор TCP","Контрольное соединение","Подключено","Без соединения"],
